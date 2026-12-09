@@ -219,6 +219,12 @@ class CloudApi(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/examples/{record_id}", headers={"Authorization": "Bearer tok-a"}).status_code, 200)
         self.assertEqual(self.fake.records, {})
 
+    def test_vercel_rewrite_path_is_restored(self):
+        # vercel.json sends /api/health to /api/index?__path=health
+        self.assertEqual(self.client.get("/api/index?__path=health").json()["status"], "ok")
+        response = self.client.get("/api/index?__path=me/examples&x=1", headers={"Authorization": "Bearer tok-a"})
+        self.assertEqual(response.status_code, 200, response.text)
+
     def test_bad_frames_are_refused(self):
         response = self.client.post("/api/recognize", json={"frames": [[0.0] * 5]}, headers={"Authorization": "Bearer tok-a"})
         self.assertEqual(response.status_code, 400)

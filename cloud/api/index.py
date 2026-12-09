@@ -37,6 +37,27 @@ MAX_CLIP_BYTES = 4 * 1024 * 1024  # Vercel accepts request bodies up to 4.5 MB
 app = FastAPI(title="Personal ISL Signs (cloud)", version=VERSION, docs_url=None, redoc_url=None)
 
 
+class _VercelPath:
+    """vercel.json rewrites /api/<path> to /api/index?__path=<path>; give FastAPI the original path back."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and b"__path=" in scope.get("query_string", b""):
+            from urllib.parse import parse_qsl, urlencode
+
+            pairs = parse_qsl(scope["query_string"].decode("latin-1"), keep_blank_values=True)
+            wanted = next((value for key, value in pairs if key == "__path"), "")
+            rest = [(key, value) for key, value in pairs if key != "__path"]
+            path = "/api/" + wanted.lstrip("/")
+            scope = {**scope, "path": path, "raw_path": path.encode(), "query_string": urlencode(rest).encode()}
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(_VercelPath)
+
+
 async def _call(function, *args):
     try:
         return await run_in_threadpool(function, *args)
