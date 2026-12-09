@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Personal ISL Signs</title>
+<meta name="description" content="Sign in to teach the recognizer your Indian Sign Language signs.">
+<meta name="theme-color" content="#3b25b8">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤟</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="auth">
+  <section class="auth-hero" aria-label="About">
+    <a class="brand" href="/login">
+      <span class="mark" aria-hidden="true">🤟</span>
+      <span class="brand-text">Personal ISL Signs<small>by SignBridge</small></span>
+    </a>
+    <div class="hero-copy">
+      <h1>Teach it your signs.<br>It learns from the whole team.</h1>
+      <p>Record a few short clips of each Indian Sign Language sign the way <em>you</em> sign it. Every teammate's examples make recognition better for everyone.</p>
+      <ul class="hero-points">
+        <li><span class="dot" aria-hidden="true">🎥</span><div><strong>Three clips per sign</strong><span>2.5-second recordings, checked for quality before they're saved.</span></div></li>
+        <li><span class="dot" aria-hidden="true">🤝</span><div><strong>Shared recognition</strong><span>It recognizes signs taught by you and your mates.</span></div></li>
+        <li><span class="dot" aria-hidden="true">🔒</span><div><strong>Your own account</strong><span>You only see the signs you taught, filed under your email.</span></div></li>
+      </ul>
+    </div>
+    <div class="hero-hands" aria-hidden="true"><span>👋</span><span>🤟</span><span>✌️</span><span>🙏</span></div>
+  </section>
+
+  <main class="auth-main">
+    <div class="card auth-card">
+      <div class="segmented" role="tablist" aria-label="Account">
+        <button type="button" role="tab" id="tabSignIn" aria-selected="true">Sign in</button>
+        <button type="button" role="tab" id="tabSignUp" aria-selected="false">Create account</button>
+      </div>
+
+      <h2 id="title">Welcome back</h2>
+      <p class="sub" id="subtitle">Sign in to keep teaching your signs.</p>
+
+      <div id="message" class="alert" role="status" hidden></div>
+
+      <form id="form" novalidate>
+        <div class="field" id="nameField" hidden>
+          <label for="name">Your name</label>
+          <input id="name" name="name" autocomplete="name" maxlength="60" placeholder="e.g. Lukesh">
+        </div>
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@example.com">
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <div class="input-wrap">
+            <input id="password" name="password" type="password" autocomplete="current-password" required minlength="8" placeholder="At least 8 characters">
+            <button type="button" class="peek" id="peek" aria-label="Show password">Show</button>
+          </div>
+        </div>
+        <div class="row-between" id="forgotRow">
+          <span></span>
+          <button type="button" class="link-btn" id="forgot">Forgot password?</button>
+        </div>
+        <button class="btn btn-primary btn-block" id="submit" type="submit">Sign in</button>
+      </form>
+
+      <p class="auth-foot" id="foot">New here? <button type="button" class="link-btn" id="switchLink">Create an account</button></p>
+    </div>
+  </main>
+</div>
+
+<script type="module">
+import { signIn, signUp, requestPasswordReset, refresh, current, config } from "/js/session.js";
+
+const $ = (id) => document.getElementById(id);
+let mode = "signin";
+
+function show(text, tone = "bad") {
+  $("message").textContent = text;
+  $("message").className = "alert " + tone;
+  $("message").hidden = !text;
+}
+
+function setMode(next) {
+  mode = next;
+  const up = mode === "signup";
+  $("tabSignIn").setAttribute("aria-selected", String(!up));
+  $("tabSignUp").setAttribute("aria-selected", String(up));
+  $("nameField").hidden = !up;
+  $("forgotRow").hidden = up;
+  $("title").textContent = up ? "Join the team" : "Welcome back";
+  $("subtitle").textContent = up ? "Create your account to start teaching signs." : "Sign in to keep teaching your signs.";
+  $("submit").textContent = up ? "Create account" : "Sign in";
+  $("password").autocomplete = up ? "new-password" : "current-password";
+  $("foot").firstChild.textContent = up ? "Already have an account? " : "New here? ";
+  $("switchLink").textContent = up ? "Sign in" : "Create an account";
+  show("");
+  (up ? $("name") : $("email")).focus();
+}
+
+$("tabSignIn").onclick = () => setMode("signin");
+$("tabSignUp").onclick = () => setMode("signup");
+$("switchLink").onclick = () => setMode(mode === "signup" ? "signin" : "signup");
+$("peek").onclick = () => {
+  const hidden = $("password").type === "password";
+  $("password").type = hidden ? "text" : "password";
+  $("peek").textContent = hidden ? "Hide" : "Show";
+  $("peek").setAttribute("aria-label", hidden ? "Hide password" : "Show password");
+};
+
+$("forgot").onclick = async () => {
+  const email = $("email").value.trim();
+  if (!email) { show("Type your email first, then press “Forgot password?” again.", "warn"); $("email").focus(); return; }
+  try {
+    await requestPasswordReset(email);
+    show("If that email has an account, a reset link is on its way. Check your inbox.", "ok");
+  } catch (error) {
+    show("Couldn't send a reset email right now. Ask the project owner to reset it for you.", "warn");
+  }
+};
+
+$("form").onsubmit = async (event) => {
+  event.preventDefault();
+  const name = $("name").value.trim();
+  const email = $("email").value.trim();
+  const password = $("password").value;
+  if (mode === "signup" && !name) { show("Please enter your name."); $("name").focus(); return; }
+  if (!/^\S+@\S+\.\S+$/.test(email)) { show("Please enter a valid email address."); $("email").focus(); return; }
+  if (password.length < 8) { show("The password needs at least 8 characters."); $("password").focus(); return; }
+
+  const button = $("submit");
+  const label = button.textContent;
+  button.disabled = true;
+  button.innerHTML = '<span class="spinner" aria-hidden="true"></span> Please wait…';
+  show("");
+  try {
+    if (mode === "signup") await signUp(name, email, password);
+    else await signIn(email, password);
+    location.replace("/");
+  } catch (error) {
+    show(error.message);
+    button.disabled = false;
+    button.textContent = label;
+  }
+};
+
+if (new URLSearchParams(location.search).get("expired")) show("Your login expired. Please sign in again.", "warn");
+if (new URLSearchParams(location.search).get("signup") !== null) setMode("signup");
+
+// Already signed in? Go straight to the app.
+if (current()) refresh().then((s) => { if (s) location.replace("/"); }).catch(() => {});
+config().catch((error) => show(error.message, "warn"));
+</script>
+</body>
+</html>

@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["httpx>=0.27"]
+test = ["httpx>=0.27", "python-multipart>=0.0.9"]
 
 [project.scripts]
 personal-signs = "personal_signs.cli:main"

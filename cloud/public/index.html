@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personal ISL Signs</title>
+<meta name="description" content="Teach the recognizer your Indian Sign Language signs and let it recognize the whole team's signs.">
+<meta name="theme-color" content="#5b4cf0">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤟</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+<script>
+  // No saved login: go to the login page before anything is shown.
+  try { if (!localStorage.getItem("ps-session")) location.replace("/login"); } catch (_) { location.replace("/login"); }
+</script>
+</head>
+<body>
+<div class="loading-screen" id="loading"><span class="mark" aria-hidden="true">🤟</span></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/">
+      <span class="mark" aria-hidden="true">🤟</span>
+      <span class="brand-text">Personal ISL Signs<small>by SignBridge</small></span>
+    </a>
+    <div class="user-chip">
+      <span class="avatar" id="avatar" aria-hidden="true">?</span>
+      <span class="who"><strong id="userName">…</strong><span id="userEmail"></span></span>
+      <button class="btn btn-ghost btn-sm" id="logout" type="button">Log out</button>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  <section class="welcome">
+    <div>
+      <h1 id="greeting">Hello!</h1>
+      <p id="greetingSub">Teach a sign with three short clips, then try recognizing it.</p>
+    </div>
+    <div class="stats" aria-label="Progress">
+      <div class="card stat"><b id="statSigns">0</b><span>Your signs</span></div>
+      <div class="card stat"><b id="statClips">0</b><span>Your clips</span></div>
+      <div class="card stat"><b id="statTeam">–</b><span>Team signs</span></div>
+      <div class="card stat"><b id="statPeople">–</b><span>Teammates</span></div>
+    </div>
+  </section>
+
+  <div class="segmented mode-tabs" role="tablist" aria-label="Mode">
+    <button type="button" role="tab" id="modeTeach" aria-selected="true">✋ Teach a sign</button>
+    <button type="button" role="tab" id="modeRecognize" aria-selected="false">🔍 Recognize</button>
+  </div>
+
+  <div class="workspace">
+    <section class="card stage" aria-label="Camera">
+      <div class="camera">
+        <video id="video" playsinline muted></video>
+        <div class="placeholder" id="placeholder">
+          <div><div class="big" aria-hidden="true">📷</div><strong>Camera is off</strong><br><span style="font-size:14px;opacity:.8">Press “Start camera” and allow access.</span></div>
+        </div>
+        <div class="guide" id="guide" hidden></div>
+        <div class="badge" id="badge" hidden><span class="rec"></span><span id="badgeText">Recording</span></div>
+        <div class="countdown" id="countdown" hidden><span id="countdownNumber">3</span></div>
+        <div class="progress"><i id="progress"></i></div>
+      </div>
+      <div class="camera-actions">
+        <button class="btn btn-ghost" id="startCamera" type="button">📷 Start camera</button>
+        <button class="btn btn-ghost" id="flipCamera" type="button" hidden>🔄 Switch camera</button>
+      </div>
+      <p class="hint" id="hint">Stand back so your head, shoulders and both hands are inside the outline. Each recording lasts 2.5 seconds.</p>
+    </section>
+
+    <div>
+      <!-- Teach -->
+      <section class="card panel" id="teachPanel" aria-labelledby="teachTitle">
+        <h2 id="teachTitle">Teach a sign</h2>
+        <p class="lead">Record the same sign 3 times or more. Small changes in angle or distance help.</p>
+        <div class="field">
+          <label for="signName">Sign name</label>
+          <input id="signName" maxlength="40" autocomplete="off" placeholder="e.g. hello, thank you, water">
+        </div>
+        <div class="chips" id="signChips" hidden></div>
+        <div class="field">
+          <label id="kindLabel">Type</label>
+          <div class="segmented" role="group" aria-labelledby="kindLabel">
+            <button type="button" id="kindIsl" aria-pressed="true">My way of an ISL sign</button>
+            <button type="button" id="kindCustom" aria-pressed="false">My own gesture</button>
+          </div>
+        </div>
+        <div class="step-bar" id="stepBar" hidden><span id="stepText">0 of 3 clips</span><span class="track"><i id="stepTrack" style="width:0"></i></span></div>
+        <div id="teachMessage" class="alert" role="status" hidden></div>
+        <div class="answer" id="confirmBox" hidden>
+          <div class="row">
+            <button class="btn btn-ok" id="confirmSave" type="button">Save anyway</button>
+            <button class="btn btn-ghost" id="confirmDiscard" type="button">Discard</button>
+          </div>
+        </div>
+        <button class="btn btn-primary btn-block" id="record" type="button" disabled>⏺ Record example</button>
+      </section>
+
+      <!-- Recognize -->
+      <section class="card panel" id="recognizePanel" aria-labelledby="recognizeTitle" hidden>
+        <h2 id="recognizeTitle">Recognize a sign</h2>
+        <p class="lead">Make any sign the team has taught. Your answers teach it too.</p>
+        <div class="result idle" id="result" aria-live="polite">
+          <div class="label" id="resultLabel">Ready when you are</div>
+          <div class="meta" id="resultMeta">Press Recognize and make the sign once.</div>
+        </div>
+        <div class="answer" id="answerBox" hidden>
+          <div id="answerQuestion" style="font-weight:700;text-align:center"></div>
+          <div class="row">
+            <button class="btn btn-ok" id="answerYes" type="button">Yes</button>
+            <button class="btn btn-ghost" id="answerNo" type="button">No</button>
+          </div>
+        </div>
+        <div class="answer" id="correctBox" hidden>
+          <div class="field" style="margin:0">
+            <label for="correctName">Which sign was it?</label>
+            <input id="correctName" list="mySignNames" maxlength="40" placeholder="Type the sign name">
+            <datalist id="mySignNames"></datalist>
+          </div>
+          <div class="row">
+            <button class="btn btn-primary" id="correctSave" type="button">Save as an example</button>
+            <button class="btn btn-ghost" id="correctSkip" type="button">Skip</button>
+          </div>
+        </div>
+        <div id="recognizeMessage" class="alert" role="status" hidden style="margin-top:14px"></div>
+        <button class="btn btn-primary btn-block" id="recognize" type="button" disabled style="margin-top:14px">🔍 Recognize</button>
+      </section>
+
+      <section class="card panel" aria-labelledby="mySignsTitle">
+        <h2 id="mySignsTitle">Your signs</h2>
+        <p class="lead">Only you can see this list. Recognition also uses your teammates' signs.</p>
+        <ul class="signs-list" id="signsList"></ul>
+        <div class="empty" id="signsEmpty"><div class="big" aria-hidden="true">🌱</div><strong>No signs yet</strong><br>Teach your first sign: type its name and record it 3 times.</div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<div class="toast-zone" id="toasts" aria-live="polite"></div>
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -167,6 +167,14 @@ Headers: `X-User: <profile>` picks the user (default `default`). When
 | Cut-off study, 1 signer × 4 signs × 16 clips | With the current cut-offs an untaught sign is wrongly accepted **75%** of the time, so more signers are needed before tuning ([details](docs/testing-with-signers.md)) |
 | Automated tests | 37 tests: gate, training, bands, closest-example scoring, DTW against a reference version, MP4/WebM decoding, API, API key and website access |
 
+## Cloud version for the team (no laptop needed)
+
+`cloud/` runs the same recognizer on **Vercel** with a **hosted PocketBase**:
+a login page, one account per teammate, and recognition that uses **everyone's**
+examples while each person only sees their own. MediaPipe runs in the browser;
+the server only does the quality check and DTW matching (numpy).
+Setup: [docs/cloud-hosting.md](docs/cloud-hosting.md).
+
 ## Self-hosting for free
 
 Run it on a spare Ubuntu laptop behind a free Cloudflare Tunnel, with no
