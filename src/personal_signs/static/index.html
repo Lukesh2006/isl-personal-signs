@@ -128,10 +128,12 @@ $("user").value = load("ps-user") || "default";
 $("user").addEventListener("change", () => { store("ps-user", $("user").value); refresh(); });
 $("key").addEventListener("change", () => refresh());
 
-// Where the recognition engine runs. Served by the engine itself: same origin.
-// Served by the website: the engine on this device (http://localhost:8000),
+// Where the recognition engine runs. Served by the engine itself (localhost, or the
+// hosted engine at signs.signbridgeco.xyz): same origin. Served by the website
+// (signbridgeco.xyz/signs): the engine on this device (http://localhost:8000),
 // unless the user sets another address (e.g. a hosted https server).
-const servedByEngine = !location.hostname.endsWith("signbridgeco.xyz");
+const WEBSITE_HOSTS = ["signbridgeco.xyz", "www.signbridgeco.xyz"];
+const servedByEngine = !WEBSITE_HOSTS.includes(location.hostname);
 $("server").value = load("ps-server") ?? (servedByEngine ? "" : "http://localhost:8000");
 $("server").addEventListener("change", () => { store("ps-server", $("server").value.trim()); refresh(); });
 const serverBase = () => $("server").value.trim().replace(/\/+$/, "");
