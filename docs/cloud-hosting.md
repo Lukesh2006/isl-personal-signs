@@ -1,4 +1,4 @@
-# Cloud hosting: Vercel + hosted PocketBase
+# Cloud hosting: Vercel + Supabase (both free)
 
 The cloud version runs with **no laptop switched on**. Everyone signs in with their
 own account; each person sees only the signs they taught, but recognition uses
@@ -14,37 +14,39 @@ flowchart LR
         PAGES["/login · / (teach & recognize)"]
         API["/api · Python + numpy<br/>quality check · DTW"]
     end
-    API -- "server-only login" --> PB[("🗄️ Hosted PocketBase<br/>users · sign_examples<br/>(frames + video, per email)")]
-    Browser -- "sign in / sign up" --> PB
+    API -- "server-only secret key" --> SB[("🗄️ Supabase<br/>Auth users · sign_examples table<br/>sign-clips bucket (videos)")]
+    Browser -- "sign in / sign up" --> SB
 ```
 
 - `cloud/public/` – the login page (`/login`) and the teach/recognize page (`/`).
   MediaPipe runs in the browser (`js/features.js`, same features as `landmarks.py`).
 - `cloud/api/` – the Vercel Python function. `_core.py` is the matching logic
   (a numpy-only copy of `engine.py`, checked by `tests/test_cloud.py`);
-  `_pocketbase.py` talks to PocketBase.
+  `_supabase.py` talks to Supabase.
+- `cloud/supabase_setup.sql` – creates the table, its access rule and the video bucket.
 - A sign joins the team vocabulary once it has **3 examples** in total (from anyone).
   Signs are pooled by name, so "hello" taught by two people is one sign.
 
-## 1. Hosted PocketBase
+## 1. Supabase
 
-1. Create a free PocketBase instance at a PocketBase host such as
-   [pockethost.io](https://pockethost.io) (sign up there yourself). Note its address,
-   e.g. `https://your-name.pockethost.io`.
-2. Open `https://your-name.pockethost.io/_/` and create your superuser
-   (your own email and a strong password).
-3. Create a **second superuser just for the website** (dashboard → *System* →
-   `_superusers` → *New record*), e.g. `server@your-domain` with a long random password.
-   This is the login Vercel will use.
-4. On your computer, create the collection (asks for your superuser password):
+1. Sign up at [supabase.com](https://supabase.com) (GitHub sign-in is easiest) and
+   create a **New project**: name `signbridge`, a strong database password (keep it
+   safe; the site doesn't need it), region **Mumbai** (closest to India), Free plan.
+2. **SQL Editor → New query**: paste all of `cloud/supabase_setup.sql` and press **Run**.
+   The last lines should show `table ready` and `bucket ready 1`.
+3. **Authentication → Sign In / Providers → Email**: turn **Confirm email off** and save.
+   (Supabase's built-in email only reaches the project's own team members, so
+   mates would never receive the confirmation link.)
+4. **Authentication → URL Configuration**: Site URL `https://signs.signbridgeco.xyz`;
+   add the redirect URLs `https://signs.signbridgeco.xyz/login` and
+   `https://*.vercel.app/login`.
+5. **Project Settings → API Keys**: note the **Publishable key** (`sb_publishable_…`)
+   and create/reveal a **Secret key** (`sb_secret_…`). The older *anon* and
+   *service_role* keys work too. The project address (`https://xxxx.supabase.co`)
+   is under **Project Settings → Data API**.
 
-   ```bash
-   python cloud/setup_pocketbase.py https://your-name.pockethost.io you@example.com
-   ```
-
-   It creates `sign_examples` (owner, owner_email, label, kind, frames, gate, clip)
-   where people can only list their own records, and saving/deleting is
-   superuser-only (done by the website after the quality check).
+Never put the secret key in the website code, in GitHub or in a chat: it can read
+and delete everything. It only goes into Vercel's settings.
 
 ## 2. Vercel
 
@@ -54,21 +56,26 @@ flowchart LR
 
    | Name | Value |
    |---|---|
-   | `PB_URL` | `https://your-name.pockethost.io` |
-   | `PB_SUPERUSER_EMAIL` | the website's superuser email (step 1.3) |
-   | `PB_SUPERUSER_PASSWORD` | its password |
+   | `SUPABASE_URL` | `https://xxxx.supabase.co` |
+   | `SUPABASE_PUBLISHABLE_KEY` | the publishable key (public, sent to browsers) |
+   | `SUPABASE_SECRET_KEY` | the secret key (server only) |
+   | `CRON_SECRET` | optional: any long random text |
 
 4. Deploy, then open `https://<project>.vercel.app/api/health` – it should say `"status": "ok"`.
+
+`vercel.json` adds a daily cron (06:00 UTC) that calls `/api/keepalive`, a one-row
+query, so the free Supabase project is not paused after 7 days without use. If it
+ever is paused anyway, press **Restore** on the Supabase dashboard; nothing is lost.
 
 ## 3. The address signs.signbridgeco.xyz
 
 `signs.signbridgeco.xyz` currently goes through the Cloudflare Tunnel to the Ubuntu laptop.
 
 1. Cloudflare → *Zero Trust* → *Networks* → *Tunnels* → your tunnel → *Public hostnames*:
-   delete the `signs` hostname (keep `db` only if you still use the laptop's PocketBase).
+   delete the `signs` hostname.
 2. Vercel project → *Settings* → *Domains* → add `signs.signbridgeco.xyz`.
-3. Cloudflare → *DNS*: add the record Vercel shows (a `CNAME signs → cname.vercel-dns.com`),
-   with the proxy **off** (grey cloud, "DNS only").
+3. Cloudflare → *DNS*: add the record Vercel shows (a `CNAME signs → cname.vercel-dns.com`
+   or similar), with the proxy **off** (grey cloud, "DNS only").
 
 ## Check it works
 
@@ -76,11 +83,28 @@ flowchart LR
 - Create an account → the page greets you, *Your signs* is empty.
 - Teach two signs with 3 clips each → *Team signs* shows 2.
 - A teammate with a new account sees no signs listed, but **Recognize** finds yours.
-- In the PocketBase dashboard, `sign_examples` lists every clip with the owner's email.
+- Supabase → *Table Editor* → `sign_examples` lists every example with the owner's
+  email; *Storage* → `sign-clips/<user id>/<sign>/` holds the videos.
 
-## Limits worth knowing
+## Free-plan limits
 
-- Anyone with the link can create an account. To make it invite-only, set the
-  `users` collection's *Create rule* to superusers only and add mates from the dashboard.
-- Recognition loads every example; this is fine for a team (hundreds of clips).
-- Password-reset emails need SMTP configured in the PocketBase settings.
+| Limit | Enough for |
+|---|---|
+| 500 MB database | about 12,000 examples (frames are ~40 KB each) |
+| 1 GB file storage | about 2,000–5,000 clips of 2.5 s |
+| 50,000 monthly users | far more than a team |
+| Paused after 7 days unused | prevented by the daily keep-alive |
+
+If the video storage fills up, clips can be moved to Google Drive; recognition only
+needs the frames in the table.
+
+## Worth knowing
+
+- Anyone with the link can create an account. To stop new sign-ups, turn off
+  *Allow new users to sign up* under Authentication → Sign In / Providers and add
+  mates yourself under Authentication → Users → *Add user*.
+- **Forgot password** emails need a custom SMTP sender (Authentication → Emails →
+  SMTP, e.g. a free Brevo or Resend account). Without it, reset a mate's password
+  from Authentication → Users.
+- Deleting a user in Supabase also deletes their examples (the clips stay in Storage).
+- Recognition loads every example; this is fine for a team (thousands of clips).

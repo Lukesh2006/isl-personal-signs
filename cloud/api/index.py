@@ -1,15 +1,15 @@
 """Personal ISL Signs, cloud API (Vercel Python function).
 
 The browser runs MediaPipe and sends feature frames; this API runs the
-reliability gate, saves examples to PocketBase under the caller's account, and
+reliability gate, saves examples to Supabase under the caller's account, and
 recognizes signs against every account's examples. People only ever see their
 own examples listed.
 
 Environment (set in Vercel):
-  PB_URL                 hosted PocketBase address, e.g. https://example.pockethost.io
-  PB_SUPERUSER_EMAIL     a PocketBase superuser used only by this server
-  PB_SUPERUSER_PASSWORD
-  PB_PUBLIC_URL          optional: the address browsers use, if different from PB_URL
+  SUPABASE_URL               the project address, e.g. https://abcd1234.supabase.co
+  SUPABASE_PUBLISHABLE_KEY   the public key (sb_publishable_... or the older "anon" key)
+  SUPABASE_SECRET_KEY        the server-only key (sb_secret_... or the older "service_role" key)
+  CRON_SECRET                optional: Vercel sends it with the daily keep-alive call
 """
 
 from __future__ import annotations
@@ -26,12 +26,12 @@ from pydantic import BaseModel  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 import _core as core  # noqa: E402
-import _pocketbase as pb  # noqa: E402
+import _supabase as store  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("personal_signs_cloud")
 
-VERSION = "cloud-1.0"
+VERSION = "cloud-2.0"
 MAX_CLIP_BYTES = 4 * 1024 * 1024  # Vercel accepts request bodies up to 4.5 MB
 
 app = FastAPI(title="Personal ISL Signs (cloud)", version=VERSION, docs_url=None, redoc_url=None)
@@ -40,18 +40,18 @@ app = FastAPI(title="Personal ISL Signs (cloud)", version=VERSION, docs_url=None
 async def _call(function, *args):
     try:
         return await run_in_threadpool(function, *args)
-    except pb.AuthError as exc:
+    except store.AuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc) or "Please log in again.") from exc
-    except pb.NotFound as exc:
+    except store.NotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except pb.UpstreamError as exc:
+    except store.UpstreamError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 async def _user(authorization: str | None) -> dict:
-    return await _call(pb.verify_user, authorization or "")
+    return await _call(store.verify_user, authorization or "")
 
 
 @app.get("/api/health")
@@ -62,16 +62,26 @@ async def health():
 @app.get("/api/config")
 async def config():
     """Where the page signs people in (public; no secrets)."""
-    url = (os.environ.get("PB_PUBLIC_URL") or os.environ.get("PB_URL") or "").strip().rstrip("/")
-    return {"pocketbase_url": url, "min_examples_per_sign": core.MIN_EXAMPLES_PER_SIGN,
+    url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+    return {"supabase_url": url, "supabase_key": store.publishable_key(), "min_examples_per_sign": core.MIN_EXAMPLES_PER_SIGN,
             "frames": core.FRAME_COUNT, "predict_frames": core.PREDICT_FRAMES}
+
+
+@app.get("/api/keepalive")
+async def keepalive(authorization: str | None = Header(None)):
+    """Called once a day by the Vercel cron so the free Supabase project is never paused for inactivity."""
+    secret = os.environ.get("CRON_SECRET", "")
+    if secret and authorization != f"Bearer {secret}":
+        raise HTTPException(status_code=401, detail="Not allowed.")
+    await _call(store.keep_alive)
+    return {"status": "ok"}
 
 
 @app.get("/api/stats")
 async def stats(authorization: str | None = Header(None)):
     """How big the team vocabulary is (counts only: no sign names, no people)."""
     await _user(authorization)
-    return core.vocabulary_stats(await _call(pb.team_examples))
+    return core.vocabulary_stats(await _call(store.team_examples))
 
 
 def _group_own(records: list[dict]) -> dict:
@@ -86,7 +96,7 @@ def _group_own(records: list[dict]) -> dict:
 async def my_examples(authorization: str | None = Header(None)):
     """The caller's own signs and examples. Nobody else's are ever listed."""
     user = await _user(authorization)
-    records = await _call(pb.own_examples, user["id"])
+    records = await _call(store.own_examples, user["id"])
     return {"user": {"name": user["name"], "email": user["email"]}, "signs": _group_own(records)}
 
 
@@ -101,7 +111,7 @@ def _save(user: dict, label: str, kind: str | None, confirm: bool, frames_text: 
     if len(clip) > MAX_CLIP_BYTES:
         raise ValueError("The clip is too large (max 4 MB). Record a shorter clip.")
 
-    mine = pb.own_frames(user["id"])
+    mine = store.own_frames(user["id"])
     same = [item["frames"] for item in mine if item["label"] == key]
     stored_kind = next((item["kind"] for item in mine if item["label"] == key), None)
     if stored_kind and kind and kind != stored_kind:
@@ -125,7 +135,7 @@ def _save(user: dict, label: str, kind: str | None, confirm: bool, frames_text: 
 
     rounded = [[round(float(value), 5) for value in row] for row in frames.tolist()]
     stored_gate = {**gate, "confirmed_by_user": gate["decision"] == "needs_confirmation"}
-    record = pb.create_example(user, key, resolved_kind, rounded, stored_gate, clip, clip_type)
+    record = store.create_example(user, key, resolved_kind, rounded, stored_gate, clip, clip_type)
     result.update(saved=True, sample_id=record.get("id"), samples_for_sign=len(same) + 1)
     return result
 
@@ -150,7 +160,7 @@ async def add_example(
 async def remove_example(record_id: str, authorization: str | None = Header(None)):
     """Undo one of your own examples."""
     user = await _user(authorization)
-    await _call(pb.delete_example, user["id"], record_id)
+    await _call(store.delete_example, user["id"], record_id)
     return {"deleted": True, "id": record_id}
 
 
@@ -160,7 +170,7 @@ class RecognizeBody(BaseModel):
 
 def _recognize(frames) -> dict:
     sequence = core.parse_frames(frames, core.FRAME_COUNT)
-    return core.recognize(sequence, pb.team_examples())
+    return core.recognize(sequence, store.team_examples())
 
 
 @app.post("/api/recognize")

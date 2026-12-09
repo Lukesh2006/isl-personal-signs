@@ -1,6 +1,6 @@
 """Tests for the cloud version (cloud/api): same results as the engine, and the API.
 
-PocketBase is replaced by an in-memory fake, so these run offline.
+Supabase is replaced by an in-memory fake, so these run offline.
 Run: python -m unittest discover -s tests -v
 """
 
@@ -19,7 +19,7 @@ from personal_signs import engine
 CLOUD_API = Path(__file__).resolve().parents[1] / "cloud" / "api"
 sys.path.insert(0, str(CLOUD_API))
 core = importlib.import_module("_core")
-pb = importlib.import_module("_pocketbase")
+store = importlib.import_module("_supabase")
 
 
 def _sequence(offset=0.0, motion=0.15, seed=0, frames=16, hands=True, face=False):
@@ -104,8 +104,8 @@ class Recognition(unittest.TestCase):
         self.assertEqual(core.parse_frames(_sequence(frames=8), 16).shape, (8, 278))
 
 
-class FakePocketBase:
-    """Stands in for _pocketbase: users by token, examples in memory."""
+class FakeSupabase:
+    """Stands in for _supabase: users by token, examples in memory."""
 
     def __init__(self):
         self.users = {"tok-a": {"id": "useraaaaaaaaaaa", "email": "a@x.com", "name": "A"},
@@ -116,7 +116,7 @@ class FakePocketBase:
     def verify_user(self, token):
         user = self.users.get((token or "").removeprefix("Bearer ").strip())
         if not user:
-            raise pb.AuthError("Please log in again.")
+            raise store.AuthError("Please log in again.")
         return user
 
     def team_examples(self):
@@ -140,7 +140,7 @@ class FakePocketBase:
     def delete_example(self, user_id, record_id):
         record = self.records.get(record_id)
         if not record or record["owner"] != user_id:
-            raise pb.NotFound("That example no longer exists.")
+            raise store.NotFound("That example no longer exists.")
         del self.records[record_id]
 
 
@@ -148,19 +148,21 @@ class CloudApi(unittest.TestCase):
     def setUp(self):
         from fastapi.testclient import TestClient
 
-        self.fake = FakePocketBase()
-        self.patches = [patch.object(pb, name, getattr(self.fake, name)) for name in
+        self.fake = FakeSupabase()
+        self.patches = [patch.object(store, name, getattr(self.fake, name)) for name in
                         ["verify_user", "team_examples", "own_examples", "own_frames", "create_example", "delete_example"]]
         for p in self.patches:
             p.start()
-        os.environ["PB_URL"] = "https://pb.example"
+        os.environ["SUPABASE_URL"] = "https://abc.supabase.co"
+        os.environ["SUPABASE_PUBLISHABLE_KEY"] = "sb_publishable_test"
         self.index = importlib.import_module("index")
         self.client = TestClient(self.index.app)
 
     def tearDown(self):
         for p in self.patches:
             p.stop()
-        os.environ.pop("PB_URL", None)
+        os.environ.pop("SUPABASE_URL", None)
+        os.environ.pop("SUPABASE_PUBLISHABLE_KEY", None)
 
     def add(self, token, label, offset, seed, confirm=False, kind=None):
         data = {"label": label, "frames": json.dumps(_sequence(offset=offset, seed=seed)), "confirm": str(confirm).lower()}
@@ -173,7 +175,8 @@ class CloudApi(unittest.TestCase):
         self.assertEqual(self.client.get("/api/me/examples").status_code, 401)
         self.assertEqual(self.client.get("/api/me/examples", headers={"Authorization": "Bearer nope"}).status_code, 401)
         self.assertEqual(self.client.get("/api/health").status_code, 200)
-        self.assertEqual(self.client.get("/api/config").json()["pocketbase_url"], "https://pb.example")
+        config = self.client.get("/api/config").json()
+        self.assertEqual((config["supabase_url"], config["supabase_key"]), ("https://abc.supabase.co", "sb_publishable_test"))
 
     def test_new_account_sees_no_signs_but_recognizes_team_signs(self):
         for seed in range(3):
@@ -221,33 +224,110 @@ class CloudApi(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
 
 
-class PocketBaseClient(unittest.TestCase):
-    def test_multipart_contains_fields_and_file(self):
-        body, content_type = pb._multipart({"label": "hello"}, "clip", "c.webm", b"VIDEO", "video/webm")
-        self.assertIn("multipart/form-data; boundary=", content_type)
-        self.assertIn(b'name="label"\r\n\r\nhello', body)
-        self.assertIn(b'filename="c.webm"', body)
-        self.assertIn(b"VIDEO", body)
+class SupabaseClient(unittest.TestCase):
+    USER = "0b8f1c9e-1111-4222-8333-944455556666"
+    RECORD = "9a8b7c6d-1111-4222-8333-944455556666"
+
+    def setUp(self):
+        os.environ.update(SUPABASE_URL="https://abc.supabase.co", SUPABASE_SECRET_KEY="sb_secret_x")
+        store._token_cache.clear()
+        store._examples.clear()
+
+    def tearDown(self):
+        for name in ("SUPABASE_URL", "SUPABASE_SECRET_KEY"):
+            os.environ.pop(name, None)
+        store._examples.clear()
+
+    def test_key_headers(self):
+        self.assertEqual(store._key_headers("sb_secret_x"), {"apikey": "sb_secret_x"})
+        self.assertEqual(store._key_headers("eyJ.old.jwt"), {"apikey": "eyJ.old.jwt", "Authorization": "Bearer eyJ.old.jwt"})
+
+    def test_verify_user_reads_name_and_caches(self):
+        calls = []
+
+        def fake_request(method, path, headers, body=None, content_type=None):
+            calls.append((method, path, headers["Authorization"]))
+            return {"id": self.USER, "email": "a@x.com", "user_metadata": {"name": "A"}}
+
+        with patch.object(store, "_request", fake_request):
+            self.assertEqual(store.verify_user("Bearer tok"), {"id": self.USER, "email": "a@x.com", "name": "A"})
+            store.verify_user("tok")
+        self.assertEqual(calls, [("GET", "/auth/v1/user", "Bearer tok")])
+
+    def test_bad_token_is_an_auth_error(self):
+        def refuse(*args, **kwargs):
+            raise store.AuthError("bad jwt")
+
+        with patch.object(store, "_request", refuse), self.assertRaises(store.AuthError):
+            store.verify_user("nope")
 
     def test_cache_drops_deleted_records(self):
         calls = []
 
-        def fake_list(filter_text="", fields="", sort=""):
-            calls.append((filter_text, fields))
+        def fake_rows(query):
+            calls.append(query)
             frames = _sequence(frames=4)
-            if fields == "id":
+            if query["select"] == "id":
                 return [{"id": "r1"}]  # r2 was deleted elsewhere
-            if filter_text:
+            if "updated_at" in query:
                 return []  # nothing changed since the first load
-            return [{"id": "r1", "label": "a", "owner": "u", "frames": frames, "updated": "2026-01-01"},
-                    {"id": "r2", "label": "b", "owner": "u", "frames": frames, "updated": "2026-01-02"}]
+            return [{"id": "r1", "label": "a", "owner": "u", "frames": frames, "updated_at": "2026-01-01T00:00:00+00:00"},
+                    {"id": "r2", "label": "b", "owner": "u", "frames": frames, "updated_at": "2026-01-02T00:00:00+00:00"}]
 
-        with patch.object(pb, "_list", fake_list):
-            pb._examples.clear()
-            self.assertEqual(len(pb.team_examples()), 2)
-            self.assertEqual([e["id"] for e in pb.team_examples()], ["r1"])
-            self.assertEqual(calls[-2][0], 'updated >= "2026-01-02"')
-        pb._examples.clear()
+        with patch.object(store, "_rows", fake_rows):
+            self.assertEqual(len(store.team_examples()), 2)
+            self.assertEqual([e["id"] for e in store.team_examples()], ["r1"])
+            self.assertEqual(calls[-2]["updated_at"], "gte.2026-01-02T00:00:00+00:00")
+
+    def test_create_uploads_clip_then_saves_row(self):
+        calls = []
+
+        def fake_admin(method, path, body=None, content_type=None, extra=None):
+            calls.append((method, path.split("?")[0], content_type))
+            if path.startswith("/rest/"):
+                row = json.loads(body)
+                self.assertEqual((row["owner_email"], row["label"]), ("a@x.com", "hello"))
+                self.assertTrue(row["clip_path"].startswith(f"{self.USER}/hello/"))
+                return [{"id": self.RECORD, **row}]
+            return {"Key": "ok"}
+
+        user = {"id": self.USER, "email": "a@x.com", "name": "A"}
+        with patch.object(store, "_admin", fake_admin):
+            record = store.create_example(user, "hello", "isl_variant", _sequence(frames=4), {}, b"VIDEO", "video/webm")
+        self.assertEqual(record["id"], self.RECORD)
+        self.assertEqual([c[0] for c in calls], ["POST", "POST"])
+        self.assertTrue(calls[0][1].startswith("/storage/v1/object/sign-clips/"))
+        self.assertEqual(calls[0][2], "video/webm")
+
+    def test_failed_save_removes_the_uploaded_clip(self):
+        calls = []
+
+        def fake_admin(method, path, body=None, content_type=None, extra=None):
+            calls.append((method, path))
+            if path.startswith("/rest/"):
+                raise store.UpstreamError("down")
+            return {}
+
+        with patch.object(store, "_admin", fake_admin), self.assertRaises(store.UpstreamError):
+            store.create_example({"id": self.USER, "email": "a@x.com"}, "hello", "isl_variant", [], {}, b"V", "video/webm")
+        self.assertEqual(calls[-1][0], "DELETE")
+
+    def test_delete_only_own_and_removes_clip(self):
+        calls = []
+
+        def fake_admin(method, path, body=None, content_type=None, extra=None):
+            calls.append((method, path))
+            if path.startswith("/rest/"):
+                return [{"id": self.RECORD, "clip_path": "u/hello/1.webm"}] if f"owner=eq.{self.USER}" in path else []
+            return {}
+
+        with patch.object(store, "_admin", fake_admin):
+            store.delete_example(self.USER, self.RECORD)
+            self.assertEqual(calls[-1], ("DELETE", "/storage/v1/object/sign-clips/u/hello/1.webm"))
+            with self.assertRaises(store.NotFound):
+                store.delete_example("0b8f1c9e-0000-4222-8333-944455556666", self.RECORD)
+            with self.assertRaises(store.NotFound):
+                store.delete_example(self.USER, "../etc")
 
 
 if __name__ == "__main__":

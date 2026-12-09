@@ -169,7 +169,7 @@ Headers: `X-User: <profile>` picks the user (default `default`). When
 
 ## Cloud version for the team (no laptop needed)
 
-`cloud/` runs the same recognizer on **Vercel** with a **hosted PocketBase**:
+`cloud/` runs the same recognizer on **Vercel** with **Supabase** (both free):
 a login page, one account per teammate, and recognition that uses **everyone's**
 examples while each person only sees their own. MediaPipe runs in the browser;
 the server only does the quality check and DTW matching (numpy).

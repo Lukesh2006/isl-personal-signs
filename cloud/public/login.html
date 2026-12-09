@@ -48,7 +48,7 @@
           <label for="name">Your name</label>
           <input id="name" name="name" autocomplete="name" maxlength="60" placeholder="e.g. Lukesh">
         </div>
-        <div class="field">
+        <div class="field" id="emailField">
           <label for="email">Email</label>
           <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@example.com">
         </div>
@@ -72,7 +72,7 @@
 </div>
 
 <script type="module">
-import { signIn, signUp, requestPasswordReset, refresh, current, config } from "/js/session.js";
+import { signIn, signUp, requestPasswordReset, refresh, current, config, sessionFromLink, setNewPassword } from "/js/session.js";
 
 const $ = (id) => document.getElementById(id);
 let mode = "signin";
@@ -98,6 +98,22 @@ function setMode(next) {
   $("switchLink").textContent = up ? "Sign in" : "Create an account";
   show("");
   (up ? $("name") : $("email")).focus();
+}
+
+// Opened from a password-reset email: ask only for the new password.
+const link = sessionFromLink();
+function setResetMode() {
+  mode = "reset";
+  document.querySelector(".segmented").hidden = true;
+  $("nameField").hidden = true;
+  $("emailField").hidden = true;
+  $("forgotRow").hidden = true;
+  $("foot").hidden = true;
+  $("title").textContent = "Choose a new password";
+  $("subtitle").textContent = "Type a new password for your account.";
+  $("submit").textContent = "Save new password";
+  $("password").autocomplete = "new-password";
+  $("password").focus();
 }
 
 $("tabSignIn").onclick = () => setMode("signin");
@@ -126,6 +142,18 @@ $("form").onsubmit = async (event) => {
   const name = $("name").value.trim();
   const email = $("email").value.trim();
   const password = $("password").value;
+  if (mode === "reset") {
+    if (password.length < 8) { show("The password needs at least 8 characters."); $("password").focus(); return; }
+    $("submit").disabled = true;
+    try {
+      await setNewPassword(link.data, password);
+      location.replace("/");
+    } catch (error) {
+      show(error.status === 401 || error.status === 403 ? "This reset link has expired. Ask for a new one with “Forgot password?”." : error.message);
+      $("submit").disabled = false;
+    }
+    return;
+  }
   if (mode === "signup" && !name) { show("Please enter your name."); $("name").focus(); return; }
   if (!/^\S+@\S+\.\S+$/.test(email)) { show("Please enter a valid email address."); $("email").focus(); return; }
   if (password.length < 8) { show("The password needs at least 8 characters."); $("password").focus(); return; }
@@ -136,8 +164,17 @@ $("form").onsubmit = async (event) => {
   button.innerHTML = '<span class="spinner" aria-hidden="true"></span> Please wait…';
   show("");
   try {
-    if (mode === "signup") await signUp(name, email, password);
-    else await signIn(email, password);
+    if (mode === "signup") {
+      if (!(await signUp(name, email, password))) {
+        button.disabled = false;
+        setMode("signin");
+        $("email").value = email;
+        show("Almost done! We sent a confirmation link to " + email + ". Open it, then sign in here.", "ok");
+        return;
+      }
+    } else {
+      await signIn(email, password);
+    }
     location.replace("/");
   } catch (error) {
     show(error.message);
@@ -146,11 +183,13 @@ $("form").onsubmit = async (event) => {
   }
 };
 
+if (link && link.type === "recovery") setResetMode();
+else if (link) show("Your email is confirmed. Sign in to start teaching signs.", "ok"); // from a confirm-email link
 if (new URLSearchParams(location.search).get("expired")) show("Your login expired. Please sign in again.", "warn");
 if (new URLSearchParams(location.search).get("signup") !== null) setMode("signup");
 
 // Already signed in? Go straight to the app.
-if (current()) refresh().then((s) => { if (s) location.replace("/"); }).catch(() => {});
+if (mode !== "reset" && current()) refresh().then((s) => { if (s) location.replace("/"); }).catch(() => {});
 config().catch((error) => show(error.message, "warn"));
 </script>
 </body>
