@@ -521,14 +521,21 @@ let playRun = 0;
 function renderVocab() {
   const chips = $("vocabChips");
   chips.replaceChildren();
-  for (const sign of vocab.filter((s) => s.has_clip)) {
+  const typed = ($("showText").value.split(/\s+/).pop() || "").toLowerCase();
+  const matching = vocab.filter((s) => s.has_clip && (!typed || s.label.replaceAll("_", " ").startsWith(typed)));
+  const shown = typed ? matching : matching.slice(0, 40);
+  for (const sign of shown) {
     const chip = document.createElement("button");
     chip.type = "button"; chip.className = "chip"; chip.textContent = readable(sign.label);
     chip.title = sign.ready ? "Taught by the team" : "Not enough clips to recognize yet, but it can be shown";
     chip.onclick = () => { const box = $("showText"); box.value = (box.value.trim() + " " + sign.label.replaceAll("_", " ")).trim(); box.focus(); };
     chips.append(chip);
   }
-  $("vocabEmpty").hidden = chips.children.length > 0;
+  if (!typed && matching.length > shown.length) {
+    const more = document.createElement("span"); more.className = "chip-more"; more.textContent = `+${matching.length - shown.length} more: start typing to filter`;
+    chips.append(more);
+  }
+  $("vocabEmpty").hidden = vocab.some((s) => s.has_clip);
 }
 
 async function loadVocab() {
@@ -545,7 +552,7 @@ function captionWords(parts, activeIndex) {
   parts.forEach((part, index) => {
     const span = document.createElement("span");
     span.textContent = part.label ? readable(part.label) : part.word;
-    span.className = part.url ? (index === activeIndex ? "now" : "") : "missing";
+    span.className = part.url ? (index === activeIndex ? "now" : "") : (part.filler ? "filler" : "missing");
     strip.append(span);
   });
 }
@@ -561,12 +568,16 @@ async function showSentence() {
   try {
     const data = await api("/api/show", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
     const parts = data.parts || [];
-    const missing = parts.filter((p) => !p.url).map((p) => p.word);
+    const missing = parts.filter((p) => !p.url && !p.filler).map((p) => p.word);
+    const fillers = parts.filter((p) => p.filler).map((p) => p.word);
     if (!parts.some((p) => p.url)) {
       message("showMessage", missing.length ? `No sign taught yet for: ${missing.join(", ")}. Teach it, or pick a word from the list.` : "Nothing to show.", "warn");
       return;
     }
-    if (missing.length) message("showMessage", `No sign yet for: ${missing.join(", ")} (skipped).`, "warn");
+    const notes = [];
+    if (missing.length) notes.push(`No sign yet for: ${missing.join(", ")} (skipped).`);
+    if (fillers.length) notes.push(`"${fillers.join('", "')}" ${fillers.length === 1 ? "is" : "are"} not signed in ISL.`);
+    if (notes.length) message("showMessage", notes.join(" "), "warn");
     const player = $("player");
     player.playbackRate = $("slowMotion").getAttribute("aria-pressed") === "true" ? 0.5 : 1;
     for (let index = 0; index < parts.length && run === playRun; index++) {
@@ -737,6 +748,7 @@ $("speakToggle").onclick = () => { speakWords = !speakWords; $("speakToggle").se
 $("showToggle").onclick = () => { showSigns = !showSigns; $("showToggle").setAttribute("aria-pressed", String(showSigns)); };
 $("showPlay").onclick = showSentence;
 $("showText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); showSentence(); } });
+$("showText").addEventListener("input", renderVocab);
 $("slowMotion").onclick = () => { const on = $("slowMotion").getAttribute("aria-pressed") !== "true"; $("slowMotion").setAttribute("aria-pressed", String(on)); $("player").playbackRate = on ? 0.5 : 1; };
 $("showClear").onclick = () => { $("showText").value = ""; playRun++; $("player").pause(); $("captions").replaceChildren(); message("showMessage", ""); $("showPlay").disabled = false; };
 $("kindIsl").onclick = () => setKind("isl_variant");

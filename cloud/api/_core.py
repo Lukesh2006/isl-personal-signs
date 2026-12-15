@@ -141,9 +141,52 @@ def estimate_aspect(frames: np.ndarray) -> float:
     return float(np.clip(BODY_ASPECT_CONSTANT / ratio, *ASPECT_LIMITS))
 
 
-def prepare(frames, aspect: float | None = None) -> dict:
-    """Body-relative groups and presence masks for a sequence of raw 278-number frames."""
+# Hands hanging at the sides are this many shoulder widths below the shoulder line
+# or more; frames like that at the start and end of a clip are not part of the sign.
+REST_WRIST_Y = 1.5
+MIN_ACTIVE_FRAMES = 6
+
+
+def active_span(frames) -> tuple[int, int]:
+    """[start, end) of the frames where at least one wrist is raised above rest position."""
     raw = np.asarray(frames, dtype=np.float32)
+    count = len(raw)
+    if count <= MIN_ACTIVE_FRAMES:
+        return 0, count
+    pose = raw[:, :99].reshape(count, 33, 3)
+    seen = np.linalg.norm(pose, axis=2) > 1e-5
+    shoulders = seen[:, LEFT_SHOULDER] & seen[:, RIGHT_SHOULDER]
+    centre_y = (pose[:, LEFT_SHOULDER, 1] + pose[:, RIGHT_SHOULDER, 1]) / 2
+    width = np.maximum(np.abs(pose[:, LEFT_SHOULDER, 0] - pose[:, RIGHT_SHOULDER, 0]), 1e-3)
+
+    def resting(index: int) -> bool:
+        if not shoulders[index]:
+            return True
+        heights = [(pose[index, wrist, 1] - centre_y[index]) / width[index] for wrist in (15, 16) if seen[index, wrist]]
+        return all(height > REST_WRIST_Y for height in heights) if heights else True
+
+    start, end = 0, count
+    while end - start > MIN_ACTIVE_FRAMES and resting(start):
+        start += 1
+    while end - start > MIN_ACTIVE_FRAMES and resting(end - 1):
+        end -= 1
+    return start, end
+
+
+def trim_rest(frames) -> np.ndarray:
+    """The frames of a clip without the rest position at its start and end."""
+    raw = np.asarray(frames, dtype=np.float32)
+    start, end = active_span(raw)
+    return raw[start:end]
+
+
+def prepare(frames, aspect: float | None = None) -> dict:
+    """Body-relative groups and presence masks for a sequence of raw 278-number frames.
+
+    Rest frames at both ends are dropped first, so a clip that starts with the
+    arms down compares like one that starts mid-sign.
+    """
+    raw = trim_rest(frames)
     count = len(raw)
     aspect = aspect or estimate_aspect(raw)
     pose = raw[:, :99].reshape(count, 33, 3).copy()
@@ -469,23 +512,66 @@ def vocabulary(examples: list[dict]) -> list[dict]:
     ]
 
 
+# Words that ISL leaves out (articles, "is/am/are", most prepositions) are skipped
+# quietly when signing a sentence back, unless someone has taught them as a sign.
+FILLER_WORDS = {"a", "an", "the", "is", "am", "are", "was", "were", "be", "to", "of", "for", "and", "please", "do", "does",
+                "did", "will", "very", "so", "at", "in", "on", "with"}
+
+# Spellings and near-synonyms mapped onto sign names (compared on letters only).
+SYNONYMS = {
+    "thanks": "thankyou", "thx": "thankyou", "thankyouverymuch": "thankyou",
+    "hi": "hello", "hey": "hello", "namaste": "hello", "namaskar": "hello",
+    "im": "i", "me": "i", "myself": "i", "ive": "i",
+    "ok": "alright", "okay": "alright", "allright": "alright", "fine": "alright",
+    "morning": "goodmorning", "gm": "goodmorning", "evening": "goodevening", "night": "goodnight", "gn": "goodnight",
+    "afternoon": "goodafternoon", "howru": "howareyou", "howryou": "howareyou", "howdoyoudo": "howareyou",
+    "u": "you", "ur": "you", "yall": "youplural", "youall": "youplural", "everyone": "youplural",
+    "dad": "father", "papa": "father", "appa": "father", "mom": "mother", "mum": "mother", "amma": "mother",
+    "kid": "child", "children": "child", "kids": "child", "lady": "woman", "guy": "man",
+    "ill": "sick", "unwell": "sick", "glad": "happy", "pleased": "happy",
+    "phone": "telephone", "mobile": "telephone", "cell": "telephone", "tshirt": "tshirt", "tee": "tshirt",
+    "doctor": "medicine", "home": "house", "auto": "car", "cycle": "bicycle", "bike": "bicycle", "aeroplane": "plane",
+    "airplane": "plane", "flight": "plane", "station": "trainstation", "ticket": "trainticket",
+}
+
+
+def _canonical(text: str) -> str:
+    return "".join(ch for ch in text.lower() if ch.isalnum())
+
+
 def words_to_labels(text: str, labels: set[str]) -> list[dict]:
-    """Split a sentence into the longest known sign names ("thank you" -> thank_you)."""
-    words = [w for w in re.split(r"[^\w]+", (text or "").lower()) if w]
+    """Split a sentence into sign names, as forgiving as possible.
+
+    "Thank-you", "thankyou" and "thank you" all find thank_you; plurals and
+    synonyms are tried; words ISL does not sign are marked as filler.
+    """
+    by_canon: dict[str, str] = {}
+    for label in sorted(labels):
+        by_canon.setdefault(_canonical(label), label)
+    text = (text or "").replace("'", "").replace("’", "")
+    words = [w for w in re.split(r"[^\w]+", text.lower()) if w]
     found: list[dict] = []
     index = 0
+
+    def lookup(candidate: str) -> str | None:
+        for form in (candidate, SYNONYMS.get(candidate, ""), candidate[:-1] if candidate.endswith("s") else "",
+                     candidate[:-2] if candidate.endswith("es") else "", SYNONYMS.get(candidate[:-1] if candidate.endswith("s") else "", "")):
+            if form and form in by_canon:
+                return by_canon[form]
+        return None
+
     while index < len(words):
         match = None
-        for length in (3, 2, 1):
-            candidate = "_".join(words[index:index + length])
-            if candidate in labels:
-                match = (candidate, length)
+        for length in (4, 3, 2, 1):
+            label = lookup(_canonical("".join(words[index:index + length]))) if index + length <= len(words) else None
+            if label:
+                match = (label, length)
                 break
         if match:
             found.append({"word": " ".join(words[index:index + match[1]]), "label": match[0]})
             index += match[1]
         else:
-            found.append({"word": words[index], "label": None})
+            found.append({"word": words[index], "label": None, "filler": words[index] in FILLER_WORDS})
             index += 1
     return found
 

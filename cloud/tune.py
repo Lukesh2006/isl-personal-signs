@@ -36,11 +36,13 @@ def load_folder(folder: Path, owner: str) -> list[dict]:
         meta = json.loads(meta_path.read_text("utf-8")) if meta_path.exists() else {}
         label = core.label_key(meta.get("label") or sign_dir.name)
         for path in sorted(p for p in sign_dir.glob("*.json") if not p.name.startswith("_")):
-            sequence = json.loads(path.read_text("utf-8")).get("sequence")
-            if sequence and len(sequence) >= 4:
-                examples.append({"id": f"{owner}/{sign_dir.name}/{path.stem}", "label": label, "owner": owner,
-                                 "kind": meta.get("kind") or core.DEFAULT_KIND,
-                                 "frames": np.asarray(sequence, dtype=np.float32), "aspect": None})
+            record = json.loads(path.read_text("utf-8"))
+            sequence = record.get("sequence")
+            if record.get("ok") is False or not sequence or len(sequence) < 4:
+                continue
+            examples.append({"id": f"{owner}/{sign_dir.name}/{path.stem}", "label": label, "owner": owner,
+                             "kind": meta.get("kind") or core.DEFAULT_KIND,
+                             "frames": np.asarray(sequence, dtype=np.float32), "aspect": core.parse_aspect(record.get("aspect"))})
     return examples
 
 

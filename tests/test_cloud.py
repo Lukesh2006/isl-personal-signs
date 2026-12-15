@@ -125,6 +125,15 @@ class BodyRelativeMetric(unittest.TestCase):
         self.assertEqual(core.parse_aspect(5), None)
         self.assertEqual(core.parse_aspect("1.333"), 1.333)
 
+    def test_rest_frames_at_the_ends_are_ignored(self):
+        sign = np.asarray(_person(), dtype=np.float32)
+        rest = sign[:1].copy()
+        rest[:, 15 * 3 + 1] = rest[:, 16 * 3 + 1] = 0.95   # both wrists down by the hips (shoulders at y 0.42, width 0.2)
+        padded = np.concatenate([np.repeat(rest, 4, axis=0), sign, np.repeat(rest, 4, axis=0)])
+        self.assertEqual(core.active_span(padded), (4, 4 + len(sign)))
+        self.assertLess(core.sequence_distance(padded, sign), 0.05)
+        self.assertEqual(core.active_span(sign[:5]), (0, 5))  # too short to trim
+
     def test_missing_hand_costs_a_penalty(self):
         with_hands, without = _person(), _person(hands=False)
         self.assertGreater(core.sequence_distance(with_hands, without), 0.1)
@@ -142,6 +151,14 @@ class TextToSign(unittest.TestCase):
         parts = core.words_to_labels("Hello, thank you! water please", labels)
         self.assertEqual([(p["word"], p["label"]) for p in parts],
                          [("hello", "hello"), ("thank you", "thank_you"), ("water", "water"), ("please", None)])
+        self.assertTrue(parts[3]["filler"])
+
+    def test_spellings_synonyms_plurals_and_fillers(self):
+        labels = {"hello", "thank_you", "i", "good", "friend", "father", "how_are_you", "t-shirt", "you_plural"}
+        parts = core.words_to_labels("Hi! I'm good. thankyou friends, how are you dad? tshirt for you all", labels)
+        self.assertEqual([p["label"] for p in parts],
+                         ["hello", "i", "good", "thank_you", "friend", "how_are_you", "father", "t-shirt", None, "you_plural"])
+        self.assertEqual([p["word"] for p in parts if p.get("filler")], ["for"])
 
     def test_best_example_prefers_own_clip_and_typical_take(self):
         items = [{"label": "hi", "owner": "a", "frames": _person(seed=1), "clip_path": "a/1"},

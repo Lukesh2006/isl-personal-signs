@@ -94,6 +94,33 @@ ever is paused anyway, press **Restore** on the Supabase dashboard; nothing is l
 - Supabase → *Table Editor* → `sign_examples` lists every example with the owner's
   email; *Storage* → `sign-clips/<user id>/<sign>/` holds the videos.
 
+## A starting vocabulary from the INCLUDE dataset
+
+[INCLUDE](https://zenodo.org/records/4010759) (Sridhar et al., ACM Multimedia
+2020, CC-BY-4.0) has about 9 videos per sign by several signers for 110 ISL
+signs. Importing it gives every teammate a vocabulary from day one: their own
+signing of those words is usually recognized or at least asked about, and
+"Show a sign" can play them.
+
+```bash
+# 1. features for every video (two passes: find where the hands are up, then
+#    sample 16 frames inside that part). About 40 minutes for 954 videos.
+python cloud/import_include.py extract --root /path/to/include --categories Greetings Pronouns People Adjectives
+# 2. check what would be uploaded, then upload (asks for the secret key)
+python cloud/import_include.py upload --root /path/to/include --dry-run
+python cloud/import_include.py upload --root /path/to/include --clips-per-sign 2
+```
+
+The upload creates one account, `isl.reference@signbridgeco.xyz`, with a random
+password (nobody logs in as it). The two most typical videos of each sign are
+re-encoded to small 480p clips (needs `pip install imageio-ffmpeg`) so they can
+be played back; the other examples carry only the numbers. Credit the dataset
+where the clips are shown.
+
+Signs pool by name: if someone taught `thankyou` before the reference set's
+`thank_you` arrived, merge them with
+`python cloud/rename_sign.py thankyou "thank you"`.
+
 ## Free-plan limits
 
 | Limit | Enough for |
