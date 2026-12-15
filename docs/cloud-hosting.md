@@ -25,7 +25,15 @@ flowchart LR
   `_supabase.py` talks to Supabase.
 - `cloud/supabase_setup.sql` – creates the table, its access rule and the video bucket.
 - A sign joins the team vocabulary once it has **3 examples** in total (from anyone).
-  Signs are pooled by name, so "hello" taught by two people is one sign.
+  Signs are pooled by name, so "hello" taught by two people is one sign (and
+  "thankyou" and "thank you" are two different signs: pick the name from the list).
+- `cloud/tune.py` – accuracy report on the team's examples ([docs/accuracy.md](accuracy.md)).
+- `cloud/import_old_signs.py` – copies clips taught with the laptop engine into an account.
+
+Pages: **Teach a sign** (3+ clips per sign), **Recognize** (one clip, or **Live**
+for one sign after another with speech and playback), **Show a sign** (type
+words, the recordings play in order: a person's own clip when they have one,
+otherwise a teammate's).
 
 ## 1. Supabase
 

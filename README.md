@@ -169,10 +169,20 @@ Headers: `X-User: <profile>` picks the user (default `default`). When
 
 ## Cloud version for the team (no laptop needed)
 
-`cloud/` runs the same recognizer on **Vercel** with **Supabase** (both free):
+`cloud/` runs the recognizer on **Vercel** with **Supabase** (both free):
 a login page, one account per teammate, and recognition that uses **everyone's**
 examples while each person only sees their own. MediaPipe runs in the browser;
 the server only does the quality check and DTW matching (numpy).
+
+- **Body-relative matching:** signs are compared in shoulder-width units with
+  the video's shape corrected, so a phone held upright and a laptop webcam
+  agree. 88% on real clips, up from 75%; new signers 54–81%, up from 29–44%
+  ([docs/accuracy.md](docs/accuracy.md)).
+- **Live mode:** sign one sign after another; each is cut out and recognized
+  as you pause, with optional speech and clip playback.
+- **Show a sign:** type words and the team's recordings play in order.
+- `python cloud/tune.py` measures accuracy on the team's data and suggests cut-offs.
+
 Setup: [docs/cloud-hosting.md](docs/cloud-hosting.md).
 
 ## Self-hosting for free

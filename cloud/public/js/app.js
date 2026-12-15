@@ -1,5 +1,6 @@
 import { api, refresh, current, logout, config } from "/js/session.js";
 import { loadDetectors, frameFeatures, packFrames, evenIndices } from "/js/features.js";
+import { Segmenter, resample } from "/js/live.js";
 
 const $ = (id) => document.getElementById(id);
 const RECORD_MS = 2500;
@@ -15,6 +16,9 @@ let mySigns = {};          // key -> {kind, samples: [...]}
 let teamStats = null;
 let pendingTeach = null;   // capture waiting for "Save anyway"
 let lastCapture = null;    // the last Recognize clip, for Yes / "Which sign was it?"
+let live = false;          // continuous recognition running
+let vocab = [];            // the team's sign names, for "Show a sign"
+const clipLinks = new Map(); // label -> {url, until}
 
 const readable = (key) => (key || "").replaceAll("_", " ").toUpperCase();
 const keyOf = (name) => name.trim().replace(/\s+/g, " ").toLowerCase().replaceAll(" ", "_");
@@ -43,13 +47,21 @@ function message(id, text, tone = "bad", reasons = []) {
 function updateButtons() {
   const ready = !!stream && !busy;
   $("record").disabled = !ready;
-  $("recognize").disabled = !ready;
+  $("recognize").disabled = !ready || live;
+  $("liveToggle").disabled = !stream || (busy && !live);
   for (const id of ["confirmSave", "confirmDiscard", "answerYes", "answerNo", "correctSave", "correctSkip"]) $(id).disabled = busy;
+}
+
+/** The camera picture's width / height: the server uses it to compare phone and laptop clips fairly. */
+function videoAspect() {
+  const video = $("video");
+  return video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : null;
 }
 
 // Camera -------------------------------------------------------------------------------
 
 async function startCamera() {
+  if (live) stopLive();
   if (stream) stream.getTracks().forEach((track) => track.stop());
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -129,7 +141,8 @@ async function capture() {
   $("badge").hidden = true;
   $("progress").style.width = "0";
   const type = (recorder && recorder.mimeType) || mimeType || "video/webm";
-  return { bitmaps: frames, clip: chunks.length ? new Blob(chunks, { type: type.split(";")[0] }) : null, features: new Array(TEACH_FRAMES).fill(null) };
+  return { bitmaps: frames, clip: chunks.length ? new Blob(chunks, { type: type.split(";")[0] }) : null,
+           features: new Array(TEACH_FRAMES).fill(null), aspect: videoAspect() };
 }
 
 /** Run MediaPipe on the frames at these positions (skips ones already analyzed). */
@@ -150,7 +163,7 @@ async function analyze(captured, indices, label) {
 }
 
 function release(captured) {
-  if (captured) captured.bitmaps.forEach((bitmap) => bitmap.close && bitmap.close());
+  if (captured && captured.bitmaps) captured.bitmaps.forEach((bitmap) => bitmap.close && bitmap.close());
 }
 
 async function ensureTracking() {
@@ -162,11 +175,12 @@ async function ensureTracking() {
 // Teaching -------------------------------------------------------------------------------
 
 async function sendExample(name, captured, confirm, chosenKind) {
-  const frames = await analyze(captured, [...Array(TEACH_FRAMES).keys()], "Checking");
+  const frames = captured.frames || await analyze(captured, [...Array(TEACH_FRAMES).keys()], "Checking");
   const form = new FormData();
   form.append("label", name);
   form.append("frames", JSON.stringify(frames));
   form.append("confirm", confirm ? "true" : "false");
+  if (captured.aspect) form.append("aspect", String(captured.aspect));
   if (chosenKind) form.append("kind", chosenKind);
   if (captured.clip) form.append("clip", captured.clip, "clip." + (captured.clip.type.includes("mp4") ? "mp4" : "webm"));
   return api("/api/examples", { method: "POST", body: form });
@@ -275,7 +289,7 @@ async function recognizeSign() {
     const captured = await capture();
     const frames = await analyze(captured, evenIndices(TEACH_FRAMES, PREDICT_FRAMES), "Recognizing");
     const result = await api("/api/recognize", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ frames }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ frames, aspect: captured.aspect }),
     });
     lastCapture = { ...captured, suggestion: result.suggestion };
     showResult(result);
@@ -314,6 +328,271 @@ async function learnFrom(name) {
   } finally {
     busy = false; updateButtons();
   }
+}
+
+
+// Live: continuous signing -------------------------------------------------------------------
+
+const LIVE_FRAMES = 12;         // frames sent per detected sign
+let liveSeq = 0;                // keeps recognized words in signing order
+let liveDone = 0;
+const liveQueue = new Map();    // seq -> chip element waiting for its result
+let speakWords = false;
+let showSigns = false;
+
+function liveStatus(text, tone = "") {
+  const box = $("liveStatus");
+  box.textContent = text;
+  box.className = "live-status " + tone;
+}
+
+function addChip(seq) {
+  const chip = document.createElement("span");
+  chip.className = "word pending";
+  chip.textContent = "…";
+  chip.dataset.seq = seq;
+  $("sentence").append(chip);
+  $("sentenceEmpty").hidden = true;
+  $("sentence").scrollLeft = $("sentence").scrollWidth;
+  return chip;
+}
+
+function speak(word) {
+  if (!speakWords || !("speechSynthesis" in window)) return;
+  const utterance = new SpeechSynthesisUtterance(word.toLowerCase());
+  utterance.lang = "en-IN";
+  speechSynthesis.speak(utterance);
+}
+
+/** A playable link for a sign's clip (the person's own if they have one), cached while it is valid. */
+async function clipLink(label) {
+  const cached = clipLinks.get(label);
+  if (cached && cached.until > Date.now()) return cached.url;
+  const data = await api("/api/show", { method: "POST", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify({ text: label.replaceAll("_", " ") }) });
+  const url = data.parts && data.parts[0] && data.parts[0].url;
+  clipLinks.set(label, { url, until: Date.now() + 8 * 60 * 1000 });
+  return url;
+}
+
+const pipQueue = [];
+let pipPlaying = false;
+async function playInPip(label) {
+  pipQueue.push(label);
+  if (pipPlaying) return;
+  pipPlaying = true;
+  const pip = $("pip");
+  try {
+    while (pipQueue.length) {
+      const next = pipQueue.shift();
+      const url = await clipLink(next).catch(() => null);
+      if (!url) continue;
+      pip.hidden = false;
+      $("pipLabel").textContent = readable(next);
+      pip.src = url;
+      await pip.play().catch(() => {});
+      await new Promise((resolve) => { pip.onended = resolve; pip.onerror = resolve; setTimeout(resolve, 6000); });
+    }
+  } finally {
+    pipPlaying = false;
+    setTimeout(() => { if (!pipPlaying) pip.hidden = true; }, 1500);
+  }
+}
+
+function settleChip(chip, result, segment) {
+  chip.classList.remove("pending");
+  const word = readable(result.suggestion);
+  if (result.decision === "accepted") {
+    chip.className = "word ok";
+    chip.textContent = word;
+    chip.title = `distance ${result.ranking[0].distance.toFixed(2)}`;
+    speak(word);
+    if (showSigns) playInPip(result.suggestion);
+  } else if (result.decision === "confirm") {
+    chip.className = "word ask";
+    chip.textContent = "";
+    const text = document.createElement("span"); text.textContent = word + "?";
+    const yes = document.createElement("button"); yes.type = "button"; yes.textContent = "✓"; yes.title = "Yes, teach it this";
+    const no = document.createElement("button"); no.type = "button"; no.textContent = "✕"; no.title = "No";
+    yes.onclick = async () => {
+      yes.disabled = no.disabled = true;
+      try {
+        const saved = await sendExample(result.suggestion.replaceAll("_", " "), { frames: segment.frames, aspect: segment.aspect }, true,
+                                        mySigns[result.suggestion] ? null : "isl_variant");
+        if (saved.saved) { chip.className = "word ok"; chip.textContent = word; toast("🧠 Learned " + word); speak(word); loadMine().catch(() => {}); }
+        else { chip.className = "word bad"; chip.textContent = word + " ✕"; toast("That take couldn't be used: " + (saved.reasons[0] || "")); }
+      } catch (error) { toast(error.message); yes.disabled = no.disabled = false; }
+    };
+    no.onclick = () => chip.remove();
+    chip.append(text, yes, no);
+  } else {
+    chip.className = "word bad";
+    chip.textContent = "?";
+    chip.title = result.reason || "Not recognized";
+    setTimeout(() => chip.classList.add("fade"), 2500);
+  }
+}
+
+async function recognizeSegment(segment) {
+  const seq = ++liveSeq;
+  const chip = addChip(seq);
+  liveQueue.set(seq, chip);
+  try {
+    const frames = packFrames(resample(segment.frames, LIVE_FRAMES));
+    const result = await api("/api/recognize", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                 body: JSON.stringify({ frames, aspect: segment.aspect }) });
+    settleChip(chip, result, { frames, aspect: segment.aspect });
+  } catch (error) {
+    chip.className = "word bad"; chip.textContent = "!"; chip.title = error.message;
+    if (/needs at least/.test(error.message)) { stopLive(); message("recognizeMessage", error.message, "warn"); }
+  } finally {
+    liveQueue.delete(seq);
+    liveDone++;
+  }
+}
+
+async function liveLoop() {
+  const video = $("video");
+  const segmenter = new Segmenter();
+  let frames = 0, started = performance.now();
+  while (live) {
+    const t = performance.now();
+    let features = null;
+    try {
+      const bitmap = await createImageBitmap(video);
+      features = await frameFeatures(bitmap);
+      bitmap.close && bitmap.close();
+    } catch (_) { /* a dropped frame */ }
+    if (!live) break;
+    if (features) {
+      const event = segmenter.push(features, t);
+      if (event && event.type === "start") { liveStatus("✋ Signing…", "on"); $("badge").hidden = false; $("badgeText").textContent = "Signing"; }
+      else if (event && event.type === "segment") {
+        $("badge").hidden = true;
+        liveStatus("🔍 Recognizing… keep going", "");
+        recognizeSegment({ ...event, aspect: videoAspect() });
+      } else if (event && event.type === "cancel") {
+        $("badge").hidden = true;
+        liveStatus("Listening… make a sign, then pause", "");
+      }
+    }
+    frames++;
+    if (frames % 20 === 0) $("liveRate").textContent = `${(frames / ((performance.now() - started) / 1000)).toFixed(1)} fps`;
+    const elapsed = performance.now() - t;
+    await sleep(Math.max(0, 110 - elapsed));
+  }
+}
+
+async function startLive() {
+  if (!stream) return;
+  if (teamStats && teamStats.signs < 2) {
+    message("recognizeMessage", `The team needs at least 2 signs with ${minExamples}+ clips each before recognizing. Teach a few first!`, "warn");
+    return;
+  }
+  message("recognizeMessage", "");
+  $("answerBox").hidden = true; $("correctBox").hidden = true;
+  live = true;
+  $("liveToggle").textContent = "⏹ Stop live";
+  $("liveToggle").classList.add("active");
+  $("livePanel").hidden = false;
+  $("guide").hidden = true;
+  updateButtons();
+  liveStatus("Loading hand tracking…");
+  try { await loadDetectors(); } catch (error) { message("recognizeMessage", error.message); stopLive(); return; }
+  liveStatus("Listening… make a sign, then pause");
+  liveLoop();
+}
+
+function stopLive() {
+  live = false;
+  $("liveToggle").textContent = "🎥 Live";
+  $("liveToggle").classList.remove("active");
+  $("badge").hidden = true;
+  if (stream) $("guide").hidden = false;
+  liveStatus("Stopped");
+  updateButtons();
+}
+
+// Show a sign (text to sign) ----------------------------------------------------------------------
+
+let playing = false;
+let playRun = 0;
+
+function renderVocab() {
+  const chips = $("vocabChips");
+  chips.replaceChildren();
+  for (const sign of vocab.filter((s) => s.has_clip)) {
+    const chip = document.createElement("button");
+    chip.type = "button"; chip.className = "chip"; chip.textContent = readable(sign.label);
+    chip.title = sign.ready ? "Taught by the team" : "Not enough clips to recognize yet, but it can be shown";
+    chip.onclick = () => { const box = $("showText"); box.value = (box.value.trim() + " " + sign.label.replaceAll("_", " ")).trim(); box.focus(); };
+    chips.append(chip);
+  }
+  $("vocabEmpty").hidden = chips.children.length > 0;
+}
+
+async function loadVocab() {
+  try {
+    vocab = (await api("/api/vocabulary")).signs || [];
+    renderVocab();
+    $("teamSignNames").replaceChildren(...vocab.map((s) => { const o = document.createElement("option"); o.value = s.label.replaceAll("_", " "); return o; }));
+  } catch (_) { /* shown on next try */ }
+}
+
+function captionWords(parts, activeIndex) {
+  const strip = $("captions");
+  strip.replaceChildren();
+  parts.forEach((part, index) => {
+    const span = document.createElement("span");
+    span.textContent = part.label ? readable(part.label) : part.word;
+    span.className = part.url ? (index === activeIndex ? "now" : "") : "missing";
+    strip.append(span);
+  });
+}
+
+async function showSentence() {
+  const text = $("showText").value.trim();
+  if (!text) { message("showMessage", "Type a word or pick one below.", "warn"); return; }
+  const run = ++playRun;
+  playing = true;
+  $("showPlay").disabled = true;
+  message("showMessage", "");
+  $("player").hidden = false; $("placeholder").hidden = true; $("video").hidden = true; $("guide").hidden = true;
+  try {
+    const data = await api("/api/show", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    const parts = data.parts || [];
+    const missing = parts.filter((p) => !p.url).map((p) => p.word);
+    if (!parts.some((p) => p.url)) {
+      message("showMessage", missing.length ? `No sign taught yet for: ${missing.join(", ")}. Teach it, or pick a word from the list.` : "Nothing to show.", "warn");
+      return;
+    }
+    if (missing.length) message("showMessage", `No sign yet for: ${missing.join(", ")} (skipped).`, "warn");
+    const player = $("player");
+    player.playbackRate = $("slowMotion").getAttribute("aria-pressed") === "true" ? 0.5 : 1;
+    for (let index = 0; index < parts.length && run === playRun; index++) {
+      captionWords(parts, index);
+      const part = parts[index];
+      if (!part.url) { await sleep(700); continue; }
+      player.src = part.url;
+      await player.play().catch(() => {});
+      await new Promise((resolve) => { player.onended = resolve; player.onerror = resolve; setTimeout(resolve, 8000); });
+      if (run === playRun) await sleep(250);
+    }
+    if (run === playRun) captionWords(parts, -1);
+  } catch (error) {
+    message("showMessage", error.message);
+  } finally {
+    if (run === playRun) { playing = false; $("showPlay").disabled = false; }
+  }
+}
+
+function leaveShowMode() {
+  playRun++;
+  $("player").pause();
+  $("player").hidden = true;
+  $("video").hidden = false;
+  $("placeholder").hidden = !!stream;
+  if (stream && !live) $("guide").hidden = false;
 }
 
 // Your signs ---------------------------------------------------------------------------------
@@ -412,12 +691,18 @@ async function loadMine() {
 
 // Modes ---------------------------------------------------------------------------------------
 
-function currentMode() { return $("modeTeach").getAttribute("aria-selected") === "true" ? "teach" : "recognize"; }
+const MODES = ["teach", "recognize", "show"];
+function currentMode() { return MODES.find((m) => $("mode" + m[0].toUpperCase() + m.slice(1)).getAttribute("aria-selected") === "true") || "teach"; }
 function setMode(mode) {
-  $("modeTeach").setAttribute("aria-selected", String(mode === "teach"));
-  $("modeRecognize").setAttribute("aria-selected", String(mode === "recognize"));
-  $("teachPanel").hidden = mode !== "teach";
-  $("recognizePanel").hidden = mode !== "recognize";
+  if (currentMode() === "show" && mode !== "show") leaveShowMode();
+  if (mode !== "recognize" && live) stopLive();
+  for (const m of MODES) {
+    $("mode" + m[0].toUpperCase() + m.slice(1)).setAttribute("aria-selected", String(mode === m));
+    $(m + "Panel").hidden = mode !== m;
+  }
+  if (mode === "show") { loadVocab(); $("player").hidden = false; $("video").hidden = true; $("placeholder").hidden = true; $("guide").hidden = true; $("showText").focus(); }
+  $("hint").textContent = mode === "show" ? "Type words or tap them below, then press Show. The sign is played the way it was taught."
+    : "Stand back so your head, shoulders and both hands are inside the outline. Each recording lasts 2.5 seconds.";
 }
 
 // Start ----------------------------------------------------------------------------------------
@@ -435,6 +720,7 @@ async function start() {
 
   config().then((c) => { minExamples = c.min_examples_per_sign || 3; renderStep(); }).catch(() => {});
   loadMine().catch((error) => message("teachMessage", error.message, "warn"));
+  loadVocab();
   // Start downloading the tracking models now so the first recording is quick.
   setTimeout(() => loadDetectors().catch(() => {}), 500);
 }
@@ -444,6 +730,15 @@ $("startCamera").onclick = startCamera;
 $("flipCamera").onclick = () => { facingMode = facingMode === "user" ? "environment" : "user"; startCamera(); };
 $("modeTeach").onclick = () => setMode("teach");
 $("modeRecognize").onclick = () => setMode("recognize");
+$("modeShow").onclick = () => setMode("show");
+$("liveToggle").onclick = () => (live ? stopLive() : startLive());
+$("clearSentence").onclick = () => { $("sentence").replaceChildren(); $("sentenceEmpty").hidden = false; };
+$("speakToggle").onclick = () => { speakWords = !speakWords; $("speakToggle").setAttribute("aria-pressed", String(speakWords)); if (speakWords) speak("ready"); };
+$("showToggle").onclick = () => { showSigns = !showSigns; $("showToggle").setAttribute("aria-pressed", String(showSigns)); };
+$("showPlay").onclick = showSentence;
+$("showText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); showSentence(); } });
+$("slowMotion").onclick = () => { const on = $("slowMotion").getAttribute("aria-pressed") !== "true"; $("slowMotion").setAttribute("aria-pressed", String(on)); $("player").playbackRate = on ? 0.5 : 1; };
+$("showClear").onclick = () => { $("showText").value = ""; playRun++; $("player").pause(); $("captions").replaceChildren(); message("showMessage", ""); $("showPlay").disabled = false; };
 $("kindIsl").onclick = () => setKind("isl_variant");
 $("kindCustom").onclick = () => setKind("custom_gesture");
 $("signName").addEventListener("input", renderStep);

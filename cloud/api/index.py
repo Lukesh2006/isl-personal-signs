@@ -31,7 +31,7 @@ import _supabase as store  # noqa: E402
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("personal_signs_cloud")
 
-VERSION = "cloud-2.0"
+VERSION = "cloud-2.1"
 MAX_CLIP_BYTES = 4 * 1024 * 1024  # Vercel accepts request bodies up to 4.5 MB
 
 app = FastAPI(title="Personal ISL Signs (cloud)", version=VERSION, docs_url=None, redoc_url=None)
@@ -85,7 +85,7 @@ async def config():
     """Where the page signs people in (public; no secrets)."""
     url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
     return {"supabase_url": url, "supabase_key": store.publishable_key(), "min_examples_per_sign": core.MIN_EXAMPLES_PER_SIGN,
-            "frames": core.FRAME_COUNT, "predict_frames": core.PREDICT_FRAMES}
+            "frames": core.FRAME_COUNT, "predict_frames": core.PREDICT_FRAMES, "metric": core.METRIC_VERSION}
 
 
 @app.get("/api/keepalive")
@@ -121,7 +121,8 @@ async def my_examples(authorization: str | None = Header(None)):
     return {"user": {"name": user["name"], "email": user["email"]}, "signs": _group_own(records)}
 
 
-def _save(user: dict, label: str, kind: str | None, confirm: bool, frames_text: str, clip: bytes, clip_type: str) -> dict:
+def _save(user: dict, label: str, kind: str | None, confirm: bool, frames_text: str, clip: bytes, clip_type: str,
+          aspect: float | None = None) -> dict:
     key = core.label_key(label)
     if kind is not None and kind not in core.KINDS:
         raise ValueError("kind must be isl_variant or custom_gesture.")
@@ -133,7 +134,7 @@ def _save(user: dict, label: str, kind: str | None, confirm: bool, frames_text: 
         raise ValueError("The clip is too large (max 4 MB). Record a shorter clip.")
 
     mine = store.own_frames(user["id"])
-    same = [item["frames"] for item in mine if item["label"] == key]
+    same = [item for item in mine if item["label"] == key]
     stored_kind = next((item["kind"] for item in mine if item["label"] == key), None)
     if stored_kind and kind and kind != stored_kind:
         raise ValueError(
@@ -144,9 +145,9 @@ def _save(user: dict, label: str, kind: str | None, confirm: bool, frames_text: 
     others: dict[str, list] = {}
     for item in mine:
         if item["label"] != key:
-            others.setdefault(item["label"], []).append(item["frames"])
+            others.setdefault(item["label"], []).append(item)
 
-    gate = core.assess_sample(frames, same, others)
+    gate = core.assess_sample(frames, same, others, aspect)
     result = {
         "label": key, "kind": resolved_kind, "decision": gate["decision"], "reasons": gate["reasons"],
         "checks": gate["checks"], "saved": False, "sample_id": None, "samples_for_sign": len(same),
@@ -155,7 +156,7 @@ def _save(user: dict, label: str, kind: str | None, confirm: bool, frames_text: 
         return result
 
     rounded = [[round(float(value), 5) for value in row] for row in frames.tolist()]
-    stored_gate = {**gate, "confirmed_by_user": gate["decision"] == "needs_confirmation"}
+    stored_gate = {**gate, "confirmed_by_user": gate["decision"] == "needs_confirmation", "aspect": aspect}
     record = store.create_example(user, key, resolved_kind, rounded, stored_gate, clip, clip_type)
     result.update(saved=True, sample_id=record.get("id"), samples_for_sign=len(same) + 1)
     return result
@@ -167,6 +168,7 @@ async def add_example(
     frames: str = Form(...),
     kind: str | None = Form(None),
     confirm: bool = Form(False),
+    aspect: str | None = Form(None),
     clip: UploadFile | None = File(None),
     authorization: str | None = Header(None),
 ):
@@ -174,7 +176,7 @@ async def add_example(
     user = await _user(authorization)
     clip_bytes = await clip.read() if clip is not None else b""
     clip_type = (clip.content_type or "") if clip is not None else ""
-    return await _call(_save, user, label, kind, confirm, frames, clip_bytes, clip_type)
+    return await _call(_save, user, label, kind, confirm, frames, clip_bytes, clip_type, core.parse_aspect(aspect))
 
 
 @app.delete("/api/examples/{record_id}")
@@ -187,21 +189,57 @@ async def remove_example(record_id: str, authorization: str | None = Header(None
 
 class RecognizeBody(BaseModel):
     frames: list[list[float]]
+    aspect: float | None = None  # the video's width / height; estimated from the body when missing
 
 
-def _recognize(frames) -> dict:
+def _recognize(frames, aspect) -> dict:
     sequence = core.parse_frames(frames, core.FRAME_COUNT)
-    return core.recognize(sequence, store.team_examples())
+    return core.recognize(sequence, store.team_examples(), core.parse_aspect(aspect))
 
 
 @app.post("/api/recognize")
 async def recognize(body: RecognizeBody, authorization: str | None = Header(None)):
     """Recognize a clip against the signs taught by everyone on the team."""
     await _user(authorization)
-    result = await _call(_recognize, body.frames)
+    result = await _call(_recognize, body.frames, body.aspect)
     logger.info("recognize decision=%s ranking=%s", result["decision"],
                 ", ".join(f"{item['label']}={item['distance']:.3f}" for item in result["ranking"]))
     return result
+
+
+@app.get("/api/vocabulary")
+async def vocabulary(authorization: str | None = Header(None)):
+    """The team's sign names (no owners), for the "Show a sign" word list."""
+    await _user(authorization)
+    return {"signs": core.vocabulary(await _call(store.team_examples))}
+
+
+class ShowBody(BaseModel):
+    text: str
+
+
+def _show(user: dict, text: str) -> dict:
+    examples = store.team_examples()
+    by_label: dict[str, list[dict]] = {}
+    for item in examples:
+        by_label.setdefault(item["label"], []).append(item)
+    parts = core.words_to_labels(text[:400], set(by_label))
+    for part in parts:
+        part["url"] = None
+        if part["label"]:
+            chosen = core.best_example(by_label[part["label"]], prefer_owner=user["id"])
+            if chosen is not None:
+                part["url"] = store.signed_clip_url(chosen["clip_path"])
+                part["own"] = chosen.get("owner") == user["id"]
+                part["kind"] = chosen.get("kind") or core.DEFAULT_KIND
+    return {"parts": parts}
+
+
+@app.post("/api/show")
+async def show(body: ShowBody, authorization: str | None = Header(None)):
+    """Typed words -> the clips that show those signs, in order (own clips preferred)."""
+    user = await _user(authorization)
+    return await _call(_show, user, body.text)
 
 
 # Local preview only: `PERSONAL_SIGNS_LOCAL_STATIC=1 uvicorn index:app` serves the pages too.

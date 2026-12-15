@@ -180,7 +180,7 @@ def verify_user(token: str) -> dict:
 _examples: dict[str, dict] = {}
 _state = {"latest": "", "loaded_at": 0.0}
 _examples_lock = threading.Lock()
-_EXAMPLE_FIELDS = "id,label,kind,owner,frames,updated_at"
+_EXAMPLE_FIELDS = "id,label,kind,owner,frames,updated_at,clip_path,aspect:gate->>aspect"
 
 
 def _to_example(record: dict) -> dict | None:
@@ -190,8 +190,13 @@ def _to_example(record: dict) -> dict | None:
         return None
     if frames.ndim != 2 or frames.shape[1] != 278 or len(frames) < 4:
         return None
+    try:
+        aspect = float(record["aspect"]) if record.get("aspect") not in (None, "") else None
+    except (TypeError, ValueError):
+        aspect = None
     return {"id": str(record["id"]), "label": record["label"], "kind": record.get("kind") or "isl_variant",
-            "owner": str(record.get("owner") or ""), "frames": frames, "updated": record.get("updated_at") or ""}
+            "owner": str(record.get("owner") or ""), "frames": frames, "updated": record.get("updated_at") or "",
+            "clip_path": record.get("clip_path") or None, "aspect": aspect}
 
 
 def team_examples() -> list[dict]:
@@ -281,6 +286,17 @@ def delete_example(user_id: str, record_id: str) -> None:
     clip_path = deleted[0].get("clip_path") if isinstance(deleted, list) else None
     if clip_path:
         _remove_clip(clip_path)
+
+
+def signed_clip_url(clip_path: str, expires_seconds: int = 600) -> str:
+    """A short-lived link to a clip in the private bucket (the browser plays it directly)."""
+    body = json.dumps({"expiresIn": expires_seconds}).encode("utf-8")
+    quoted = "/".join(urllib.parse.quote(part) for part in clip_path.split("/"))
+    data = _admin("POST", f"/storage/v1/object/sign/{BUCKET}/{quoted}", body=body, content_type="application/json")
+    signed = data.get("signedURL") if isinstance(data, dict) else None
+    if not signed:
+        raise UpstreamError("Could not prepare the video link.")
+    return base_url() + "/storage/v1" + signed
 
 
 def keep_alive() -> int:

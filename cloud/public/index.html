@@ -47,20 +47,28 @@
     </div>
   </section>
 
-  <div class="segmented mode-tabs" role="tablist" aria-label="Mode">
+  <div class="segmented mode-tabs three" role="tablist" aria-label="Mode">
     <button type="button" role="tab" id="modeTeach" aria-selected="true">✋ Teach a sign</button>
     <button type="button" role="tab" id="modeRecognize" aria-selected="false">🔍 Recognize</button>
+    <button type="button" role="tab" id="modeShow" aria-selected="false">🗣️ Show a sign</button>
   </div>
 
   <div class="workspace">
     <section class="card stage" aria-label="Camera">
       <div class="camera">
         <video id="video" playsinline muted></video>
+        <video id="player" playsinline hidden></video>
+        <div class="captions" id="captions" aria-live="polite"></div>
+        <div class="pip" id="pip-wrap">
+          <video id="pip" playsinline muted hidden></video>
+          <span class="pip-label" id="pipLabel"></span>
+        </div>
         <div class="placeholder" id="placeholder">
           <div><div class="big" aria-hidden="true">📷</div><strong>Camera is off</strong><br><span style="font-size:14px;opacity:.8">Press “Start camera” and allow access.</span></div>
         </div>
         <div class="guide" id="guide" hidden></div>
         <div class="badge" id="badge" hidden><span class="rec"></span><span id="badgeText">Recording</span></div>
+        <div class="badge rate" id="liveRate" hidden></div>
         <div class="countdown" id="countdown" hidden><span id="countdownNumber">3</span></div>
         <div class="progress"><i id="progress"></i></div>
       </div>
@@ -78,7 +86,9 @@
         <p class="lead">Record the same sign 3 times or more. Small changes in angle or distance help.</p>
         <div class="field">
           <label for="signName">Sign name</label>
-          <input id="signName" maxlength="40" autocomplete="off" placeholder="e.g. hello, thank you, water">
+          <input id="signName" maxlength="40" autocomplete="off" list="teamSignNames" placeholder="e.g. hello, thank you, water">
+          <datalist id="teamSignNames"></datalist>
+          <span class="field-hint">Teaching a sign a teammate already taught? Use the same name so the examples pool together.</span>
         </div>
         <div class="chips" id="signChips" hidden></div>
         <div class="field">
@@ -126,7 +136,40 @@
           </div>
         </div>
         <div id="recognizeMessage" class="alert" role="status" hidden style="margin-top:14px"></div>
-        <button class="btn btn-primary btn-block" id="recognize" type="button" disabled style="margin-top:14px">🔍 Recognize</button>
+        <div class="row-buttons">
+          <button class="btn btn-primary" id="recognize" type="button" disabled>🔍 Recognize once</button>
+          <button class="btn btn-ghost" id="liveToggle" type="button" disabled title="Keep recognizing while you sign one sign after another">🎥 Live</button>
+        </div>
+        <div class="live-panel" id="livePanel" hidden>
+          <div class="live-head">
+            <span class="live-status" id="liveStatus">Stopped</span>
+            <span class="live-tools">
+              <button class="btn btn-ghost btn-sm toggle" id="speakToggle" type="button" aria-pressed="false" title="Speak each recognized word">🔊 Speak</button>
+              <button class="btn btn-ghost btn-sm toggle" id="showToggle" type="button" aria-pressed="false" title="Play the sign's clip as it is recognized">🎬 Show</button>
+              <button class="btn btn-ghost btn-sm" id="clearSentence" type="button">Clear</button>
+            </span>
+          </div>
+          <div class="sentence" id="sentence" aria-live="polite"></div>
+          <div class="sentence-empty" id="sentenceEmpty">Sign one sign, pause, then the next. Recognized words appear here. Tap ✓ on a “?” word to teach it.</div>
+        </div>
+      </section>
+
+      <!-- Show a sign -->
+      <section class="card panel" id="showPanel" aria-labelledby="showTitle" hidden>
+        <h2 id="showTitle">Show a sign</h2>
+        <p class="lead">Type words and the team's recordings of those signs play one after another.</p>
+        <div class="field">
+          <label for="showText">Words</label>
+          <input id="showText" maxlength="200" autocomplete="off" placeholder="e.g. hello thank you">
+        </div>
+        <div class="chips" id="vocabChips"></div>
+        <div class="empty small" id="vocabEmpty">No signs with a recording yet. Teach a sign first.</div>
+        <div id="showMessage" class="alert" role="status" hidden></div>
+        <div class="row-buttons">
+          <button class="btn btn-primary" id="showPlay" type="button">▶ Show</button>
+          <button class="btn btn-ghost toggle" id="slowMotion" type="button" aria-pressed="false" title="Play at half speed">🐢 Slow</button>
+          <button class="btn btn-ghost" id="showClear" type="button">Clear</button>
+        </div>
       </section>
 
       <section class="card panel" aria-labelledby="mySignsTitle">

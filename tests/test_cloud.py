@@ -43,42 +43,133 @@ def _sequence(offset=0.0, motion=0.15, seed=0, frames=16, hands=True, face=False
 
 class SameAsEngine(unittest.TestCase):
     def test_constants_match(self):
+        # Frame layout and tracking limits are shared; the distance cut-offs are metric-2 values.
         for name in ["FEATURE_COUNT", "LANDMARK_VALUE_COUNT", "FACE_PRESENT_INDEX", "FRAME_COUNT", "PREDICT_FRAMES",
-                     "MIN_HANDS_RATIO", "MIN_BODY_RATIO", "MIN_MOTION", "CONSISTENCY_MAX", "VERY_DIFFERENT_MAX",
-                     "CONFUSION_MARGIN", "FIRST_CLIP_CONFUSION_MAX", "ACCEPT_DISTANCE", "ACCEPT_GAP",
-                     "CONFIRM_DISTANCE", "PREDICT_MIN_HANDS_RATIO", "NEAREST_EXAMPLES"]:
+                     "MIN_HANDS_RATIO", "MIN_BODY_RATIO", "MIN_MOTION", "PREDICT_MIN_HANDS_RATIO"]:
             self.assertEqual(getattr(core, name), getattr(engine, name), name)
 
-    def test_distances_match(self):
+    def test_legacy_distances_match(self):
         rng = np.random.default_rng(1)
         for trial in range(20):
             first = np.asarray(_sequence(offset=rng.uniform(-0.1, 0.1), seed=trial, face=trial % 2 == 0,
                                          frames=int(rng.integers(4, 17))), dtype=np.float32)
             second = np.asarray(_sequence(seed=trial + 100, face=trial % 3 == 0, hands=trial % 5 != 0),
                                 dtype=np.float32)
-            self.assertAlmostEqual(core.sequence_distance(first, second), engine.sequence_distance(first, second), places=6)
+            self.assertAlmostEqual(core.legacy_sequence_distance(first, second), engine.sequence_distance(first, second), places=6)
 
-    def test_gate_matches(self):
-        same = [np.asarray(_sequence(seed=s), dtype=np.float32) for s in range(3)]
-        others = {"thank_you": [np.asarray(_sequence(offset=0.3, seed=s), dtype=np.float32) for s in range(3)]}
-        for query in [_sequence(seed=9), _sequence(offset=0.5, seed=9), _sequence(motion=0.0, seed=9),
-                      _sequence(hands=False, seed=9), _sequence(offset=0.31, seed=9)]:
-            self.assertEqual(core.assess_sample(query, same, others), engine.assess_sample(query, same, others))
-            self.assertEqual(core.assess_sample(query, [], {}), engine.assess_sample(query, [], {}))
+    def test_tracking_rejections_match(self):
+        # Hard rejections (hands, body, movement) are the same rules as the engine.
+        for query in [_sequence(motion=0.0, seed=9), _sequence(hands=False, seed=9)]:
+            ours, theirs = core.assess_sample(query, [], {}), engine.assess_sample(query, [], {})
+            self.assertEqual((ours["decision"], ours["reasons"]), (theirs["decision"], theirs["reasons"]))
+
+
+def _person(frames=16, seed=0, shift=(0.0, 0.0), scale=1.0, aspect=4 / 3, motion=0.15, hands=True):
+    """A signer with shoulders, arms and hands, moved/resized/reshaped like a different camera."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for index in range(frames):
+        values = np.zeros(core.FEATURE_COUNT, dtype=np.float32)
+        pose = np.zeros((33, 3), dtype=np.float32)
+        swing = motion * np.sin(index / 2.0)
+        lift = abs(motion) * np.cos(index / 2.0)
+        pose[0] = (0.5, 0.26, 0)                       # nose
+        pose[11], pose[12] = (0.60, 0.42, 0), (0.40, 0.42, 0)  # shoulders (width 0.2)
+        pose[13], pose[14] = (0.66 + swing / 2, 0.55 - lift / 2, 0), (0.34 - swing / 2, 0.55 - lift / 2, 0)  # elbows
+        pose[15], pose[16] = (0.62 + swing, 0.40 - lift, 0), (0.38 - swing, 0.40 - lift, 0)  # wrists
+        for point in (17, 19, 21):
+            pose[point] = pose[15] + (0.02, -0.03, 0)
+        for point in (18, 20, 22):
+            pose[point] = pose[16] + (-0.02, -0.03, 0)
+        for point in range(23, 33):
+            pose[point] = (0.5, 0.9, 0)
+        hand = np.zeros((21, 3), dtype=np.float32)
+        if hands:
+            hand[:, 0] = np.linspace(0, 0.06, 21)
+            hand[:, 1] = -np.linspace(0, 0.08, 21)
+            hand[9] = (0.02, -0.05, 0)
+        left = hand + pose[15]
+        right = hand * (1, 1, 1) + pose[16]
+        if not hands:
+            left[:] = 0
+            right[:] = 0
+        # camera: shift, zoom, and the picture's shape. y is stored as a fraction of the
+        # height, so the same figure in a taller picture has smaller y spans.
+        for group in (pose, left, right):
+            seen = np.linalg.norm(group, axis=1) > 1e-5
+            group[:, 0] = np.where(seen, (group[:, 0] - 0.5) * scale + 0.5 + shift[0], 0)
+            group[:, 1] = np.where(seen, (group[:, 1] - 0.45) * scale * aspect / (4 / 3) + 0.45 + shift[1], 0)
+        values[:99] = pose.reshape(-1)
+        values[99:162] = left.reshape(-1)
+        values[162:225] = right.reshape(-1)
+        values[:225] += rng.normal(0, 0.0005, 225).astype(np.float32) * (values[:225] != 0)
+        rows.append(values.tolist())
+    return rows
+
+
+class BodyRelativeMetric(unittest.TestCase):
+    def test_same_sign_from_another_camera_is_close(self):
+        base = _person()
+        shifted = _person(shift=(0.15, -0.1), scale=0.6, seed=1)     # further away, off-centre
+        portrait = _person(aspect=9 / 16, scale=0.5, seed=2)         # phone held upright, further away
+        other = _person(motion=-0.15, seed=3)                        # arms swing the other way
+        near = core.sequence_distance(base, shifted)
+        self.assertLess(near, 0.15)
+        self.assertLess(core.sequence_distance(base, portrait, 4 / 3, 9 / 16), 0.15)
+        self.assertGreater(core.sequence_distance(base, other), 3 * near)
+
+    def test_aspect_is_estimated_from_the_body(self):
+        self.assertAlmostEqual(core.estimate_aspect(np.asarray(_person(aspect=9 / 16, scale=0.5))), 9 / 16, delta=0.08)
+        self.assertAlmostEqual(core.estimate_aspect(np.asarray(_person(aspect=4 / 3))), 4 / 3, delta=0.15)
+        self.assertEqual(core.parse_aspect("abc"), None)
+        self.assertEqual(core.parse_aspect(5), None)
+        self.assertEqual(core.parse_aspect("1.333"), 1.333)
+
+    def test_missing_hand_costs_a_penalty(self):
+        with_hands, without = _person(), _person(hands=False)
+        self.assertGreater(core.sequence_distance(with_hands, without), 0.1)
+
+    def test_prepared_dicts_are_cached_on_examples(self):
+        example = {"label": "a", "frames": _person(), "aspect": 4 / 3}
+        core.sequence_distance(example, _person(seed=5))
+        self.assertIn("prepared", example)
+        self.assertEqual(example["prepared"]["aspect"], 4 / 3)
+
+
+class TextToSign(unittest.TestCase):
+    def test_words_map_to_longest_labels(self):
+        labels = {"hello", "thank_you", "good_morning", "water"}
+        parts = core.words_to_labels("Hello, thank you! water please", labels)
+        self.assertEqual([(p["word"], p["label"]) for p in parts],
+                         [("hello", "hello"), ("thank you", "thank_you"), ("water", "water"), ("please", None)])
+
+    def test_best_example_prefers_own_clip_and_typical_take(self):
+        items = [{"label": "hi", "owner": "a", "frames": _person(seed=1), "clip_path": "a/1"},
+                 {"label": "hi", "owner": "b", "frames": _person(seed=2), "clip_path": "b/1"},
+                 {"label": "hi", "owner": "b", "frames": _person(seed=3, motion=-0.15), "clip_path": "b/odd"},
+                 {"label": "hi", "owner": "b", "frames": _person(seed=4), "clip_path": "b/2"},
+                 {"label": "hi", "owner": "c", "frames": _person(seed=5), "clip_path": None}]
+        self.assertEqual(core.best_example(items, prefer_owner="a")["clip_path"], "a/1")
+        self.assertIn(core.best_example(items, prefer_owner="b")["clip_path"], {"b/1", "b/2"})  # never the odd take
+        self.assertIsNone(core.best_example(items[4:], prefer_owner="c"))
+
+    def test_vocabulary_lists_names_only(self):
+        items = [{"label": "hi", "owner": "a", "frames": _person(), "clip_path": "x", "kind": "isl_variant"}] * 3
+        self.assertEqual(core.vocabulary(items), [{"label": "hi", "examples": 3, "ready": True, "has_clip": True, "kind": "isl_variant"}])
 
 
 class Recognition(unittest.TestCase):
     def _examples(self):
         items = []
-        for label, offset, owner in [("hello", 0.0, "a"), ("hello", 0.0, "b"), ("hello", 0.0, "b"),
-                                      ("water", 0.4, "a"), ("water", 0.4, "a"), ("water", 0.4, "a"),
-                                      ("rare", 0.8, "c")]:
+        for label, motion, owner in [("hello", 0.15, "a"), ("hello", 0.15, "b"), ("hello", 0.15, "b"),
+                                      ("water", -0.15, "a"), ("water", -0.15, "a"), ("water", -0.15, "a"),
+                                      ("rare", 0.3, "c")]:
             items.append({"label": label, "kind": "isl_variant", "owner": owner,
-                          "frames": np.asarray(_sequence(offset=offset, seed=len(items)), dtype=np.float32)})
+                          "frames": np.asarray(_person(motion=motion, seed=len(items)), dtype=np.float32)})
         return items
 
     def test_uses_everyones_examples(self):
-        result = core.recognize(_sequence(seed=50, frames=8), self._examples())
+        result = core.recognize(_person(seed=50)[::2], self._examples())
         self.assertEqual(result["decision"], "accepted")
         self.assertEqual(result["label"], "hello")
         self.assertEqual(result["taught_by"], 2)  # people a and b, never named
@@ -86,7 +177,7 @@ class Recognition(unittest.TestCase):
 
     def test_needs_two_ready_signs(self):
         with self.assertRaises(ValueError):
-            core.recognize(_sequence(frames=8), self._examples()[:4])
+            core.recognize(_person(frames=8), self._examples()[:4])
 
     def test_stats_are_counts_only(self):
         self.assertEqual(core.vocabulary_stats(self._examples()), {"signs": 2, "examples": 7, "people": 3})
@@ -120,7 +211,9 @@ class FakeSupabase:
         return user
 
     def team_examples(self):
-        return [{"id": rid, **{k: r[k] for k in ("label", "kind", "owner")}, "frames": np.asarray(r["frames"], dtype=np.float32)}
+        return [{"id": rid, **{k: r[k] for k in ("label", "kind", "owner")}, "frames": np.asarray(r["frames"], dtype=np.float32),
+                 "clip_path": f"{r['owner']}/{r['label']}/{rid}.webm" if r["clip"] else None,
+                 "aspect": (r["gate"] or {}).get("aspect")}
                 for rid, r in self.records.items()]
 
     def own_examples(self, user_id):
@@ -143,6 +236,9 @@ class FakeSupabase:
             raise store.NotFound("That example no longer exists.")
         del self.records[record_id]
 
+    def signed_clip_url(self, clip_path, expires_seconds=600):
+        return f"https://abc.supabase.co/storage/v1/object/sign/sign-clips/{clip_path}?token=t"
+
 
 class CloudApi(unittest.TestCase):
     def setUp(self):
@@ -150,7 +246,8 @@ class CloudApi(unittest.TestCase):
 
         self.fake = FakeSupabase()
         self.patches = [patch.object(store, name, getattr(self.fake, name)) for name in
-                        ["verify_user", "team_examples", "own_examples", "own_frames", "create_example", "delete_example"]]
+                        ["verify_user", "team_examples", "own_examples", "own_frames", "create_example", "delete_example",
+                         "signed_clip_url"]]
         for p in self.patches:
             p.start()
         os.environ["SUPABASE_URL"] = "https://abc.supabase.co"
@@ -165,7 +262,8 @@ class CloudApi(unittest.TestCase):
         os.environ.pop("SUPABASE_PUBLISHABLE_KEY", None)
 
     def add(self, token, label, offset, seed, confirm=False, kind=None):
-        data = {"label": label, "frames": json.dumps(_sequence(offset=offset, seed=seed)), "confirm": str(confirm).lower()}
+        data = {"label": label, "frames": json.dumps(_person(motion=0.15 - offset, seed=seed)), "confirm": str(confirm).lower(),
+                "aspect": "1.3333"}
         if kind:
             data["kind"] = kind
         return self.client.post("/api/examples", data=data, files={"clip": ("c.webm", b"\x1a\x45\xdf\xa3data", "video/webm")},
@@ -187,10 +285,11 @@ class CloudApi(unittest.TestCase):
         self.assertEqual(mine["signs"], {})
         self.assertEqual(mine["user"]["email"], "b@x.com")
         # ...but recognition uses A's examples.
-        response = self.client.post("/api/recognize", json={"frames": _sequence(seed=77, frames=8)},
+        response = self.client.post("/api/recognize", json={"frames": _person(seed=77)[::2], "aspect": 4 / 3},
                                     headers={"Authorization": "Bearer tok-b"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["label"], "hello")
+        self.assertEqual(response.json()["metric"], 2)
         stats = self.client.get("/api/stats", headers={"Authorization": "Bearer tok-b"}).json()
         self.assertEqual(stats, {"signs": 2, "examples": 6, "people": 1})
 
@@ -199,6 +298,7 @@ class CloudApi(unittest.TestCase):
         record = next(iter(self.fake.records.values()))
         self.assertEqual((record["owner"], record["email"], record["label"]), ("userbbbbbbbbbbb", "b@x.com", "hello"))
         self.assertTrue(record["clip"])
+        self.assertAlmostEqual(record["gate"]["aspect"], 1.3333)
 
     def test_gate_rejects_bad_clip_and_asks_before_doubtful(self):
         rejected = self.client.post("/api/examples", data={"label": "x", "frames": json.dumps(_sequence(motion=0.0))},
@@ -206,9 +306,9 @@ class CloudApi(unittest.TestCase):
         self.assertEqual((rejected["decision"], rejected["saved"]), ("rejected", False))
         for seed in range(3):
             self.add("tok-a", "hello", 0.0, seed)
-        doubtful = self.add("tok-a", "hello", 0.5, 9).json()
-        self.assertEqual((doubtful["decision"], doubtful["saved"]), ("needs_confirmation", False))
-        self.assertTrue(self.add("tok-a", "hello", 0.5, 9, confirm=True).json()["saved"])
+        doubtful = self.add("tok-a", "hello", 0.3, 9).json()
+        self.assertEqual((doubtful["decision"], doubtful["saved"]), ("needs_confirmation", False), doubtful)
+        self.assertTrue(self.add("tok-a", "hello", 0.3, 9, confirm=True).json()["saved"])
 
     def test_kind_conflict_and_delete_only_own(self):
         self.add("tok-a", "hello", 0.0, 1, kind="isl_variant")
@@ -224,6 +324,20 @@ class CloudApi(unittest.TestCase):
         self.assertEqual(self.client.get("/api/index?__path=health").json()["status"], "ok")
         response = self.client.get("/api/index?__path=me/examples&x=1", headers={"Authorization": "Bearer tok-a"})
         self.assertEqual(response.status_code, 200, response.text)
+
+    def test_show_sign_returns_clip_links_in_order(self):
+        for seed in range(3):
+            self.add("tok-a", "Hello", 0.0, seed)
+            self.add("tok-a", "Thank you", 0.4, seed + 10)
+        vocabulary = self.client.get("/api/vocabulary", headers={"Authorization": "Bearer tok-b"}).json()["signs"]
+        self.assertEqual([s["label"] for s in vocabulary], ["hello", "thank_you"])
+        self.assertNotIn("owner", vocabulary[0])
+        shown = self.client.post("/api/show", json={"text": "thank you hello water"},
+                                 headers={"Authorization": "Bearer tok-b"}).json()["parts"]
+        self.assertEqual([p["label"] for p in shown], ["thank_you", "hello", None])
+        self.assertTrue(shown[0]["url"].startswith("https://abc.supabase.co/storage/v1/object/sign/sign-clips/useraaaaaaaaaaa/thank_you/"))
+        self.assertFalse(shown[0]["own"])
+        self.assertIsNone(shown[2]["url"])
 
     def test_bad_frames_are_refused(self):
         response = self.client.post("/api/recognize", json={"frames": [[0.0] * 5]}, headers={"Authorization": "Bearer tok-a"})
