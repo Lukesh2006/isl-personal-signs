@@ -54,6 +54,33 @@ clips of good morning). A sign taught only by someone else usually lands in the
 "Was this X?" band: tapping **Yes** saves the clip as the signer's own example,
 and from then on it is a confident match.
 
+## Rest frames and the INCLUDE reference set
+
+Clips often start and end with the arms down. Those frames are now ignored on
+both sides (`active_span` in `_core.py`: a frame is "rest" when every tracked
+wrist hangs more than 1.5 shoulder widths below the shoulder line). On the
+INCLUDE greetings this took leave-one-out accuracy from 91% to 96%, and a
+close-up webcam clip now matches a full-body reference video (alright 6/6,
+thank you 8/8 on real clips).
+
+`cloud/import_include.py` turns the public INCLUDE dataset (110 signs, 954
+videos, several signers, CC-BY-4.0) into a shared starting vocabulary. Features
+are taken in two passes: the whole video first, then 16 frames inside the part
+where the hands are up. 772 videos pass the quality gate (the rest have the
+hands tracked in under 60% of frames); 104 signs end up with 3+ examples.
+
+Measured on those 772 clips, each against all the others (different signers,
+108 signs): **71% top-1, 2.5% wrong accepts**; most misses are "asked" rather
+than wrong. The everyday words are strong: hello 15/15, thank you 20/20,
+alright 18/18, good 21/21, I 20/21, how are you 18/18, mother 16/16, house 14/14.
+Pairs that differ only by hand shape (bad/good, boy/girl) are the weak spot;
+weighting hand shape higher did not help because the dataset's signers stand
+far from the camera, so finger positions are noisy there.
+
+For a teammate this means: a word they have never taught is usually asked about
+("Was this HELLO?"); one **Yes** stores their own take, after which their own
+examples are the closest and the match is confident.
+
 ## Keep measuring as the team grows
 
 ```bash

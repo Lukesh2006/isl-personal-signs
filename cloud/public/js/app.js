@@ -269,6 +269,12 @@ function showResult(result) {
     li.innerHTML = "<span></span><span></span>";
     li.firstChild.textContent = readable(item.label);
     li.lastChild.textContent = "distance " + item.distance.toFixed(3);
+    if (item.label !== result.suggestion) {
+      const pick = document.createElement("button");
+      pick.type = "button"; pick.className = "btn btn-ghost btn-sm"; pick.textContent = "It was this";
+      pick.onclick = () => learnFrom(item.label.replaceAll("_", " "));
+      li.append(pick);
+    }
     ranking.append(li);
   }
   box.append(verdict, label, meta, meter, ranking);
@@ -423,7 +429,27 @@ function settleChip(chip, result, segment) {
         else { chip.className = "word bad"; chip.textContent = word + " ✕"; toast("That take couldn't be used: " + (saved.reasons[0] || "")); }
       } catch (error) { toast(error.message); yes.disabled = no.disabled = false; }
     };
-    no.onclick = () => chip.remove();
+    no.onclick = () => {
+      const others = (result.ranking || []).filter((item) => item.label !== result.suggestion).slice(0, 2);
+      if (!others.length) { chip.remove(); return; }
+      chip.replaceChildren();
+      const ask = document.createElement("span"); ask.textContent = "was it";
+      chip.append(ask);
+      for (const item of others) {
+        const pick = document.createElement("button"); pick.type = "button"; pick.className = "alt"; pick.textContent = readable(item.label);
+        pick.onclick = async () => {
+          chip.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+          try {
+            const saved = await sendExample(item.label.replaceAll("_", " "), { frames: segment.frames, aspect: segment.aspect }, true, mySigns[item.label] ? null : "isl_variant");
+            if (saved.saved) { chip.className = "word ok"; chip.textContent = readable(item.label); toast("🧠 Learned " + readable(item.label)); loadMine().catch(() => {}); }
+            else { chip.className = "word bad"; chip.textContent = readable(item.label) + " ✕"; }
+          } catch (error) { toast(error.message); chip.remove(); }
+        };
+        chip.append(pick);
+      }
+      const none = document.createElement("button"); none.type = "button"; none.textContent = "✕"; none.title = "None of these"; none.onclick = () => chip.remove();
+      chip.append(none);
+    };
     chip.append(text, yes, no);
   } else {
     chip.className = "word bad";
