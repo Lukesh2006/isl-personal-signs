@@ -61,6 +61,7 @@ def main() -> None:
     parser.add_argument("folder", type=Path, help="the old engine's folder for one person (holds one folder per sign)")
     parser.add_argument("email", help="the cloud account to file the signs under")
     parser.add_argument("--url", default=os.environ.get("SUPABASE_URL") or DEFAULT_URL)
+    parser.add_argument("--key-file", help="a text file holding the secret key (instead of the hidden prompt)")
     parser.add_argument("--dry-run", action="store_true", help="only list what would be imported")
     args = parser.parse_args()
 
@@ -69,8 +70,8 @@ def main() -> None:
     os.environ["SUPABASE_URL"] = args.url
     user, done = {"id": "", "email": args.email}, set()
     if not args.dry_run:
-        if not os.environ.get("SUPABASE_SECRET_KEY"):
-            os.environ["SUPABASE_SECRET_KEY"] = getpass.getpass("Supabase secret key (sb_secret_..., hidden as you type): ").strip()
+        store.load_secret_key(args.key_file)
+        store.check_secret_key()
         user = find_user(args.email)
         print(f"Account: {user['email']} ({user['id']})")
         done = {str((row.get("gate") or {}).get("imported_from")) for row in store.own_examples(user["id"])}

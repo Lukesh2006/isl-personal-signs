@@ -22,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 
 import numpy as np
 
@@ -297,6 +298,49 @@ def signed_clip_url(clip_path: str, expires_seconds: int = 600) -> str:
     if not signed:
         raise UpstreamError("Could not prepare the video link.")
     return base_url() + "/storage/v1" + signed
+
+
+def describe_key(key: str) -> str:
+    """What kind of key this looks like, without revealing it."""
+    key = (key or "").strip()
+    if not key:
+        return "empty (nothing was pasted)"
+    if key.startswith("sb_secret_"):
+        return f"a secret key, {len(key)} characters, starting {key[:13]}..."
+    if key.startswith("sb_publishable_"):
+        return f"a PUBLISHABLE key ({key[:18]}...), not a secret key"
+    if key.startswith("eyJ"):
+        return f"a legacy JWT key, {len(key)} characters (works if it is the service_role one)"
+    return f"not a Supabase key: {len(key)} characters starting {key[:6]!r}"
+
+
+def check_secret_key() -> None:
+    """Fail early with a clear message when the secret key does not belong to SUPABASE_URL."""
+    key = os.environ.get("SUPABASE_SECRET_KEY", "")
+    host = base_url().split("//", 1)[-1]
+    print(f"Key looks like {describe_key(key)}; checking it against {host} ...")
+    try:
+        _admin("GET", f"/rest/v1/{TABLE}?select=id&limit=1")
+    except UpstreamError as exc:
+        raise UpstreamError(
+            f"{host} refused this key. Open THAT project in Supabase (its address must be {host}), "
+            "go to Project Settings -> API Keys -> Secret keys, and copy the sb_secret_... key from there. "
+            "A key from another project (for example one Vercel created) will not work."
+        ) from exc
+    print("Key accepted.")
+
+
+def load_secret_key(key_file: str | None = None) -> None:
+    """Put the secret key into the environment: from a file, or typed at a hidden prompt."""
+    import getpass
+
+    if os.environ.get("SUPABASE_SECRET_KEY"):
+        return
+    if key_file:
+        os.environ["SUPABASE_SECRET_KEY"] = Path(key_file).read_text("utf-8").strip().strip('"').strip()
+        return
+    host = base_url().split("//", 1)[-1]
+    os.environ["SUPABASE_SECRET_KEY"] = getpass.getpass(f"Secret key of the Supabase project {host} (sb_secret_..., hidden): ").strip()
 
 
 def keep_alive() -> int:

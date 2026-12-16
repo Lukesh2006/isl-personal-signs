@@ -46,12 +46,12 @@ def load_folder(folder: Path, owner: str) -> list[dict]:
     return examples
 
 
-def load_supabase(url: str) -> list[dict]:
+def load_supabase(url: str, key_file: str | None = None) -> list[dict]:
     import _supabase as store
 
     os.environ["SUPABASE_URL"] = url
-    if not os.environ.get("SUPABASE_SECRET_KEY"):
-        os.environ["SUPABASE_SECRET_KEY"] = getpass.getpass("Supabase secret key (sb_secret_..., hidden as you type): ").strip()
+    store.load_secret_key(key_file)
+    store.check_secret_key()
     rows = store._rows({"select": "id,label,kind,owner,owner_email,frames,aspect:gate->>aspect"})
     examples = []
     for row in rows:
@@ -105,13 +105,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--folder", action="append", type=Path, default=[], help="an old-engine user folder (one per person)")
     parser.add_argument("--supabase", metavar="URL", help="download every example from this Supabase project")
+    parser.add_argument("--key-file", help="a text file holding the secret key (instead of the hidden prompt)")
     args = parser.parse_args()
 
     examples: list[dict] = []
     for folder in args.folder:
         examples += load_folder(folder, folder.name)
     if args.supabase:
-        examples += load_supabase(args.supabase)
+        examples += load_supabase(args.supabase, args.key_file)
     if not examples:
         raise SystemExit("Nothing to measure: pass --folder and/or --supabase.")
 

@@ -242,8 +242,8 @@ def upload(args) -> None:
         return
 
     os.environ["SUPABASE_URL"] = args.url
-    if not os.environ.get("SUPABASE_SECRET_KEY"):
-        os.environ["SUPABASE_SECRET_KEY"] = getpass.getpass("Supabase secret key (sb_secret_..., hidden as you type): ").strip()
+    store.load_secret_key(args.key_file)
+    store.check_secret_key()
     user = ensure_account(args.email, "ISL reference (INCLUDE)")
     print(f"Account: {user['email']} ({user['id']})")
     done = {str((row.get("gate") or {}).get("imported_from")) for row in store.own_examples(user["id"])}
@@ -280,6 +280,7 @@ def main() -> None:
     up.add_argument("--root", help="the INCLUDE folder (needed to attach clips)")
     up.add_argument("--email", default="isl.reference@signbridgeco.xyz")
     up.add_argument("--url", default=os.environ.get("SUPABASE_URL") or DEFAULT_URL)
+    up.add_argument("--key-file", help="a text file holding the secret key (instead of the hidden prompt)")
     up.add_argument("--clips-per-sign", type=int, default=2)
     up.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
