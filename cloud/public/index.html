@@ -30,6 +30,16 @@
       <span class="brand-text">Personal ISL Signs<small>by SignBridge</small></span>
     </a>
     <div class="user-chip">
+      <label class="lang-pick" title="Language for words, voice input and speech">
+        <span aria-hidden="true">🌐</span>
+        <select id="langPick" aria-label="Language">
+          <option value="en">English</option>
+          <option value="ta">தமிழ்</option>
+          <option value="hi">हिन्दी</option>
+          <option value="te">తెలుగు</option>
+          <option value="ml">മലയാളം</option>
+        </select>
+      </label>
       <span class="avatar" id="avatar" aria-hidden="true">?</span>
       <span class="who"><strong id="userName">…</strong><span id="userEmail"></span></span>
       <button class="btn btn-ghost btn-sm" id="logout" type="button">Log out</button>
@@ -104,6 +114,21 @@
             <button type="button" id="kindCustom" aria-pressed="false">My own gesture</button>
           </div>
         </div>
+        <div class="field">
+          <label for="posPick">Word type</label>
+          <select id="posPick">
+            <option value="">Auto</option>
+            <option value="noun">Noun (thing, person)</option>
+            <option value="verb">Verb (action)</option>
+            <option value="adjective">Adjective (describing word)</option>
+            <option value="pronoun">Pronoun (I, you, he…)</option>
+            <option value="greeting">Greeting</option>
+            <option value="place">Place</option>
+            <option value="time">Time</option>
+            <option value="question">Question word</option>
+          </select>
+          <span class="field-hint" id="posHint">Used by the sentence suggestions. Words in the built-in dictionary are typed automatically.</span>
+        </div>
         <div class="step-bar" id="stepBar" hidden><span id="stepText">0 of 3 clips</span><span class="track"><i id="stepTrack" style="width:0"></i></span></div>
         <div id="teachMessage" class="alert" role="status" hidden></div>
         <div class="answer" id="confirmBox" hidden>
@@ -122,6 +147,10 @@
         <div class="result idle" id="result" aria-live="polite">
           <div class="label" id="resultLabel">Ready when you are</div>
           <div class="meta" id="resultMeta">Press Recognize and make the sign once.</div>
+        </div>
+        <div class="suggest" id="suggestBox" hidden>
+          <div class="suggest-title">Did you mean… <small>tap to say and sign it</small></div>
+          <div class="chips" id="suggestChips"></div>
         </div>
         <div class="answer" id="answerBox" hidden>
           <div id="answerQuestion" style="font-weight:700;text-align:center"></div>
@@ -157,16 +186,24 @@
           </div>
           <div class="sentence" id="sentence" aria-live="polite"></div>
           <div class="sentence-empty" id="sentenceEmpty">Sign one sign, pause, then the next. Recognized words appear here. Tap ✓ on a “?” word to teach it.</div>
+          <div class="suggest" id="liveSuggestBox" hidden>
+            <div class="suggest-title">Did you mean… <small>tap to say and sign it</small></div>
+            <div class="chips" id="liveSuggestChips"></div>
+          </div>
         </div>
       </section>
 
       <!-- Show a sign -->
       <section class="card panel" id="showPanel" aria-labelledby="showTitle" hidden>
         <h2 id="showTitle">Show a sign</h2>
-        <p class="lead">Type words and the avatar signs them one after another, the way the reference signers do.</p>
+        <p class="lead">Type or speak words in your language and the avatar signs them one after another, the way the reference signers do.</p>
         <div class="field">
           <label for="showText">Words</label>
-          <input id="showText" maxlength="200" autocomplete="off" placeholder="e.g. hello thank you">
+          <div class="input-row">
+            <input id="showText" maxlength="200" autocomplete="off" placeholder="e.g. hello thank you">
+            <button class="btn btn-ghost mic" id="micButton" type="button" title="Speak the words" hidden>🎤</button>
+          </div>
+          <span class="field-hint" id="showHint">Whole sentences are fine: only the words the team has taught are signed; “is”, “the”, இது, है … are left out.</span>
         </div>
         <div class="chips" id="vocabChips"></div>
         <div class="empty small" id="vocabEmpty">No signs with a recording yet. Teach a sign first.</div>

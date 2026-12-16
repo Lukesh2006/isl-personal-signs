@@ -26,6 +26,7 @@ from pydantic import BaseModel  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 import _core as core  # noqa: E402
+import _grammar as grammar  # noqa: E402
 import _supabase as store  # noqa: E402
 
 try:
@@ -36,7 +37,7 @@ except ImportError:  # no motions exported
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("personal_signs_cloud")
 
-VERSION = "cloud-2.2"
+VERSION = "cloud-2.3"
 MAX_CLIP_BYTES = 4 * 1024 * 1024  # Vercel accepts request bodies up to 4.5 MB
 
 app = FastAPI(title="Personal ISL Signs (cloud)", version=VERSION, docs_url=None, redoc_url=None)
@@ -128,10 +129,12 @@ async def my_examples(authorization: str | None = Header(None)):
 
 
 def _save(user: dict, label: str, kind: str | None, confirm: bool, frames_text: str, clip: bytes, clip_type: str,
-          aspect: float | None = None) -> dict:
+          aspect: float | None = None, pos: str | None = None) -> dict:
     key = core.label_key(label)
     if kind is not None and kind not in core.KINDS:
         raise ValueError("kind must be isl_variant or custom_gesture.")
+    if pos is not None and pos not in grammar.POS:
+        raise ValueError("Word type must be one of: " + ", ".join(grammar.POS) + ".")
     try:
         frames = core.parse_frames(json.loads(frames_text or "null"), core.FRAME_COUNT)
     except json.JSONDecodeError as exc:
@@ -163,6 +166,8 @@ def _save(user: dict, label: str, kind: str | None, confirm: bool, frames_text: 
 
     rounded = [[round(float(value), 5) for value in row] for row in frames.tolist()]
     stored_gate = {**gate, "confirmed_by_user": gate["decision"] == "needs_confirmation", "aspect": aspect}
+    if pos:
+        stored_gate["pos"] = pos
     record = store.create_example(user, key, resolved_kind, rounded, stored_gate, clip, clip_type)
     result.update(saved=True, sample_id=record.get("id"), samples_for_sign=len(same) + 1)
     return result
@@ -175,14 +180,19 @@ async def add_example(
     kind: str | None = Form(None),
     confirm: bool = Form(False),
     aspect: str | None = Form(None),
+    pos: str | None = Form(None),
     clip: UploadFile | None = File(None),
     authorization: str | None = Header(None),
 ):
-    """Gate a new example (16 feature frames + the video); saved only when reliable or confirmed."""
+    """Gate a new example (16 feature frames + the video); saved only when reliable or confirmed.
+
+    pos (optional) is the word type (noun, verb, adjective ...) used by the sentence suggestions for
+    signs the built-in dictionary does not know.
+    """
     user = await _user(authorization)
     clip_bytes = await clip.read() if clip is not None else b""
     clip_type = (clip.content_type or "") if clip is not None else ""
-    return await _call(_save, user, label, kind, confirm, frames, clip_bytes, clip_type, core.parse_aspect(aspect))
+    return await _call(_save, user, label, kind, confirm, frames, clip_bytes, clip_type, core.parse_aspect(aspect), pos or None)
 
 
 @app.delete("/api/examples/{record_id}")
@@ -215,30 +225,53 @@ async def recognize(body: RecognizeBody, authorization: str | None = Header(None
 
 @app.get("/api/vocabulary")
 async def vocabulary(authorization: str | None = Header(None)):
-    """The team's sign names (no owners), for the "Show a sign" word list."""
+    """The team's sign names (no owners) with their word type, for the "Show a sign" word list."""
     await _user(authorization)
     signs = core.vocabulary(await _call(store.team_examples))
     known = {sign["label"] for sign in signs}
     for sign in signs:
         sign["has_motion"] = sign["label"] in MOTION_LABELS
     for label in sorted(MOTION_LABELS - known):
-        signs.append({"label": label, "examples": 0, "ready": False, "has_clip": False, "has_motion": True, "kind": core.DEFAULT_KIND})
+        signs.append({"label": label, "examples": 0, "ready": False, "has_clip": False, "has_motion": True, "kind": core.DEFAULT_KIND, "pos": None})
+    for sign in signs:
+        sign["type"] = grammar.word_type(sign["label"], sign.get("pos"))
+        sign["in_dictionary"] = grammar.in_dictionary(sign["label"])
     signs.sort(key=lambda sign: sign["label"])
     return {"signs": signs}
 
 
 class ShowBody(BaseModel):
-    text: str
+    text: str = ""
+    lang: str = "en"          # en, ta, hi, te, ml: the language the text is typed or spoken in
+    labels: list[str] | None = None  # or the exact signs to play (from a suggestion), already in order
 
 
-def _show(user: dict, text: str) -> dict:
+def _taught_pos(examples: list[dict]) -> dict[str, str]:
+    """Word types chosen when teaching, per sign (the most common one wins)."""
+    votes: dict[str, dict[str, int]] = {}
+    for item in examples:
+        pos = item.get("pos")
+        if pos:
+            counts = votes.setdefault(item["label"], {})
+            counts[pos] = counts.get(pos, 0) + 1
+    return {label: max(counts, key=counts.get) for label, counts in votes.items()}
+
+
+def _show(user: dict, text: str, lang: str, labels: list[str] | None) -> dict:
     examples = store.team_examples()
     by_label: dict[str, list[dict]] = {}
     for item in examples:
         by_label.setdefault(item["label"], []).append(item)
-    parts = core.words_to_labels(text[:400], set(by_label) | set(MOTION_LABELS))
+    known = set(by_label) | set(MOTION_LABELS)
+    lang = lang if lang in grammar.LANGUAGES else "en"
+    if labels:
+        parts = [{"word": grammar.display(label, lang), "label": label if label in known else None, "lexicon": label,
+                  "filler": False, "type": grammar.word_type(label)} for label in labels[:40] if isinstance(label, str)]
+    else:
+        parts = grammar.sign_order(grammar.parse(text[:400], known, lang))
     for part in parts:
         part["url"] = None
+        part["text"] = grammar.display(part["label"] or part.get("lexicon") or "", lang) if (part["label"] or part.get("lexicon")) else part["word"]
         part["motion"] = bool(part["label"] and part["label"] in MOTION_LABELS)
         if part["label"] and part["label"] in by_label:
             chosen = core.best_example(by_label[part["label"]], prefer_owner=user["id"])
@@ -246,14 +279,42 @@ def _show(user: dict, text: str) -> dict:
                 part["url"] = store.signed_clip_url(chosen["clip_path"])
                 part["own"] = chosen.get("owner") == user["id"]
                 part["kind"] = chosen.get("kind") or core.DEFAULT_KIND
-    return {"parts": parts}
+    return {"parts": parts, "lang": lang}
 
 
 @app.post("/api/show")
 async def show(body: ShowBody, authorization: str | None = Header(None)):
-    """Typed words -> the clips that show those signs, in order (own clips preferred)."""
+    """Typed or spoken words, in any of the five languages -> the signs to play, in ISL order.
+
+    Words nobody has taught and words ISL leaves out (is, the, இது, है ...) come back without a url
+    so the page can grey them out; own clips are preferred when a sign has several.
+    """
     user = await _user(authorization)
-    return await _call(_show, user, body.text)
+    return await _call(_show, user, body.text, body.lang, body.labels)
+
+
+class PhraseBody(BaseModel):
+    labels: list[str]
+    lang: str = "en"
+
+
+def _phrase(labels: list[str], lang: str) -> dict:
+    lang = lang if lang in grammar.LANGUAGES else "en"
+    clean = [label for label in labels[:12] if isinstance(label, str) and label]
+    pos = _taught_pos(store.team_examples())
+    return {
+        "lang": lang,
+        "words": {label: {"text": grammar.display(label, lang), "en": grammar.display(label, "en"),
+                          "type": grammar.word_type(label, pos.get(label))} for label in clean},
+        "suggestions": grammar.suggest(clean, lang, pos),
+    }
+
+
+@app.post("/api/phrase")
+async def phrase(body: PhraseBody, authorization: str | None = Header(None)):
+    """Recognized signs -> the words in the chosen language plus sentence suggestions (never a correction)."""
+    await _user(authorization)
+    return await _call(_phrase, body.labels, body.lang)
 
 
 # Local preview only: `PERSONAL_SIGNS_LOCAL_STATIC=1 uvicorn index:app` serves the pages too.

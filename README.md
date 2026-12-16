@@ -182,6 +182,11 @@ the server only does the quality check and DTW matching (numpy).
   as you pause, with optional speech and clip playback.
 - **Show a sign:** type words and a 3D avatar signs them, moving the way the
   reference signers did (99 signs from the INCLUDE dataset); other signs play as recordings.
+- **Five languages:** English, Tamil, Hindi, Telugu and Malayalam for the words,
+  voice input (🎤) and speech. Type or say a whole sentence in any of them and only the
+  taught words are signed, in ISL order; a recognized sign comes with sentence
+  suggestions in your language ("good" → *I am good*). Rule-based, present tense only;
+  limits in [docs/languages-and-grammar.md](docs/languages-and-grammar.md).
 - `python cloud/tune.py` measures accuracy on the team's data and suggests cut-offs.
 
 Setup: [docs/cloud-hosting.md](docs/cloud-hosting.md).

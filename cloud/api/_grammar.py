@@ -1,0 +1,893 @@
+"""Rule-based grammar for five languages: sentences in, sign names out; signs in, sentences out.
+
+Two jobs:
+
+  parse(text, known, lang)        "இது பஸ்" / "this is a bus" / "yeh bus hai" -> the signs to play, in
+                                  ISL order (time first, verbs last, fillers and unknown words skipped)
+  suggest(labels, lang, pos)      recognized signs ["i", "good"] -> sentences a person could mean,
+                                  "I am good" / "நான் நன்றாக இருக்கிறேன்" / "मैं अच्छा हूँ" ...
+
+Everything is table-driven from _lexicon.py (generated from cloud/lexicon/words.py). Present tense
+only, no free translation; the limits are listed in docs/languages-and-grammar.md.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+from _lexicon import FILLERS, LANGUAGES, PRONOUNS, VERBS, WORDS
+
+LANGS = list(LANGUAGES)  # en ta hi te ml
+_LANG_INDEX = {code: position for position, code in enumerate(LANGS)}
+
+# Word types a person can pick when teaching a sign the dictionary does not know.
+POS = ("noun", "verb", "adjective", "pronoun", "greeting", "place", "time", "question")
+
+PEOPLE = {"son", "daughter", "mother", "father", "man", "sister", "wife", "queen", "president", "neighbour", "boy",
+          "girl", "child", "adult", "friend", "crowd", "reporter"}
+FEMININE = {"daughter", "mother", "sister", "wife", "queen", "girl", "she"}
+# Hindi nouns that take feminine adjective endings (-ी instead of -ा).
+HI_FEMININE = FEMININE | {"bus", "car", "bicycle", "fish", "bird", "cow", "medicine", "pocket", "dress", "key", "ring",
+                          "pencil", "death", "war", "train_ticket", "camera", "box", "month", "hour", "minute", "colour",
+                          "city", "university", "bank", "location", "shoes", "clothing", "suit", "pant", "t-shirt", "plane"}
+MOTION_VERBS = {"go", "come"}
+
+
+# Words ------------------------------------------------------------------------------------------
+
+def readable(label: str) -> str:
+    return (label or "").replace("_", " ")
+
+
+def word_type(label: str, taught: str | None = None) -> str:
+    """The dictionary's type, else the type chosen when the sign was taught, else noun."""
+    if label in WORDS:
+        return WORDS[label][0]
+    if label in VERBS:
+        return "verb"
+    if taught in POS:
+        return taught
+    return "noun"
+
+
+def display(label: str, lang: str = "en") -> str:
+    """The word for a sign in a language; English (the sign's name) when the dictionary lacks it."""
+    position = _LANG_INDEX.get(lang, 0)
+    if label in WORDS:
+        return WORDS[label][1 + position]
+    if label in VERBS:
+        return VERBS[label].get(lang) or VERBS[label]["en"]
+    return readable(label)
+
+
+def in_dictionary(label: str) -> bool:
+    return label in WORDS or label in VERBS
+
+
+# Parsing sentences -------------------------------------------------------------------------------
+
+_MARKS = {"Mn", "Mc"}
+
+
+def canon(text: str) -> str:
+    """Letters and vowel signs only, lower-cased, so spelling variants compare equal."""
+    text = unicodedata.normalize("NFC", (text or "").lower())
+    return "".join(ch for ch in text if ch.isalnum() or unicodedata.category(ch) in _MARKS)
+
+
+_SYNONYMS = {
+    "thanks": "thank_you", "thx": "thank_you", "thankyouverymuch": "thank_you", "thankyou": "thank_you",
+    "hi": "hello", "hey": "hello", "im": "i", "ive": "i", "ok": "alright", "okay": "alright", "allright": "alright",
+    "howru": "how_are_you", "howryou": "how_are_you", "u": "you", "ur": "you", "tshirt": "t-shirt",
+}
+
+# Case endings that may be glued to a word in the Indian languages ("பள்ளிக்கு" = to school).
+_SUFFIXES = sorted({
+    "ுக்கு", "க்கு", "ில்", "யில்", "வில்", "ல்", "ை", "யை", "வை", "ோடு", "ுடன்", "ால்", "கள்", "ாக", "வுக்கு", "த்துக்கு", "த்தில்",
+    "ని", "ను", "కి", "కు", "లో", "తో", "లు", "గా", "ానికి", "ంలో",
+    "യെ", "നെ", "ക്ക്", "ിലേക്ക്", "ിൽ", "ിന്", "ോട്", "കൾ", "ിനെ", "യിൽ", "യിലേക്ക്", "ത്തിൽ", "ത്തിലേക്ക്",
+}, key=len, reverse=True)
+_VIRAMA = {"ta": "\u0bcd", "te": "\u0c4d", "ml": "\u0d4d"}
+_ML_CHILLU = {"\u0d28": "\u0d7b", "\u0d30": "\u0d7c", "\u0d32": "\u0d7d", "\u0d33": "\u0d7e", "\u0d23": "\u0d7a"}
+
+_index_cache: dict | None = None
+
+
+def _index() -> dict[str, str]:
+    """canon(form) -> dictionary label, for every word form in every language."""
+    global _index_cache
+    if _index_cache is not None:
+        return _index_cache
+    index: dict[str, str] = {}
+    primary: list[tuple[str, str]] = []
+    extras: list[tuple[str, str]] = []
+    for label, (_type, *forms, extra) in WORDS.items():
+        primary.append((label, label))
+        primary.extend((form, label) for form in forms)
+        extras.extend((form, label) for form in extra)
+    for label, verb in VERBS.items():
+        primary.append((label, label))
+        primary.extend((verb[code], label) for code in LANGS)
+        extras.extend((form, label) for form in verb.get("extra", []))
+    for label, entry in PRONOUNS.items():
+        for code in LANGS:
+            primary.extend((form, label) for form in entry[code])
+    for label in VERBS:  # conjugated forms: போகிறேன், जा रहा हूँ, చూస్తున్నాను ...
+        if _is_dative(label):
+            continue
+        for person in _TA_VERB_END:
+            primary.append((_verb(label, "ta", person), label))
+            primary.append((_verb(label, "te", person), label))
+            primary.append((_verb(label, "hi", person), label))
+        for ending in ("ता हूँ", "ती हूँ", "ते हो", "ता है", "ती है", "ते हैं", "ता", "ती", "ते"):
+            primary.append((VERBS[label]["hi"] + ending, label))
+    for form, label in primary + extras:  # a main word always beats another word's extra spelling
+        index.setdefault(canon(form), label)
+    _index_cache = index
+    return index
+
+
+def _script_of(word: str) -> str | None:
+    for ch in word:
+        if "\u0b80" <= ch <= "\u0bff":
+            return "ta"
+        if "\u0c00" <= ch <= "\u0c7f":
+            return "te"
+        if "\u0d00" <= ch <= "\u0d7f":
+            return "ml"
+        if "\u0900" <= ch <= "\u097f":
+            return "hi"
+    return None
+
+
+def _lookup(candidate: str, index: dict[str, str]) -> str | None:
+    if not candidate:
+        return None
+    for form in (candidate, _SYNONYMS.get(candidate), candidate[:-1] if candidate.endswith("s") else None,
+                 candidate[:-2] if candidate.endswith("es") else None):
+        if form and form in index:
+            return index[form]
+    script = _script_of(candidate)
+    if script in _VIRAMA:
+        for suffix in _SUFFIXES:
+            if candidate.endswith(suffix) and len(candidate) > len(suffix) + 1:
+                stem = candidate[: -len(suffix)]
+                tries = [stem, stem + _VIRAMA[script]]
+                if script == "ml" and stem[-1] in _ML_CHILLU:
+                    tries.append(stem[:-1] + _ML_CHILLU[stem[-1]])
+                for attempt in tries:
+                    if attempt in index:
+                        return index[attempt]
+    return None
+
+
+_FILLER_CANON = {canon(word) for word in FILLERS}
+_TOKEN_SPLIT = re.compile(r"[\s,.!?;:()\[\]\"“”«»/\\\-]+")
+
+
+def tokenize(text: str) -> list[str]:
+    text = (text or "").replace("'", "").replace("’", "")
+    return [word for word in _TOKEN_SPLIT.split(text) if word]
+
+
+def parse(text: str, known: set[str], lang: str = "en") -> list[dict]:
+    """Typed or spoken words -> parts in the typed order.
+
+    Each part: word (as typed), label (a sign the team can show, or None), lexicon (the dictionary word it
+    matched, even when nobody taught that sign yet), filler (a word ISL leaves out), type.
+    Longest match first, so "thank you" and "காலை வணக்கம்" are one sign each.
+    """
+    index = _index()
+    known_by_canon: dict[str, str] = {}
+    for label in sorted(known):
+        known_by_canon.setdefault(canon(label), label)
+    words = tokenize(text[:400])
+    parts: list[dict] = []
+    position = 0
+    while position < len(words):
+        match = None
+        for length in (4, 3, 2, 1):
+            if position + length > len(words):
+                continue
+            joined = canon("".join(words[position:position + length]))
+            if length == 1 and len(words) > 1 and joined in _FILLER_CANON and joined not in known_by_canon:
+                break  # "this", "is", "இது", "है" ... are left out of a sentence (a single "it" can still be shown)
+            if joined in known_by_canon:
+                match = (known_by_canon[joined], known_by_canon[joined], length)
+                break
+            lexicon = _lookup(joined, index)
+            if lexicon:
+                label = lexicon if lexicon in known else known_by_canon.get(canon(lexicon))
+                match = (label, lexicon, length)
+                break
+        if match:
+            label, lexicon, length = match
+            parts.append({"word": " ".join(words[position:position + length]), "label": label, "lexicon": lexicon,
+                          "filler": False, "type": word_type(label or lexicon)})
+            position += length
+        else:
+            word = words[position]
+            parts.append({"word": word, "label": None, "lexicon": None, "filler": canon(word) in _FILLER_CANON, "type": None})
+            position += 1
+    return parts
+
+
+def sign_order(parts: list[dict]) -> list[dict]:
+    """ISL order for signing back: time words first, verbs last, everything else as typed."""
+    if sum(1 for part in parts if part.get("label")) < 2:
+        return list(parts)
+    time = [part for part in parts if part.get("label") and part.get("type") == "time"]
+    verbs = [part for part in parts if part.get("label") and part.get("type") == "verb"]
+    middle = [part for part in parts if part not in time and part not in verbs]
+    return time + middle + verbs
+
+
+# Building sentences ------------------------------------------------------------------------------
+
+_BE = {
+    "en": {"1s": "am", "2s": "are", "3m": "is", "3f": "is", "3n": "is", "3h": "is", "2p": "are"},
+    "ta": {"1s": "இருக்கிறேன்", "2s": "இருக்கிறாய்", "3m": "இருக்கிறான்", "3f": "இருக்கிறாள்", "3n": "இருக்கிறது",
+           "3h": "இருக்கிறார்", "2p": "இருக்கிறீர்கள்"},
+    "hi": {"1s": "हूँ", "2s": "हो", "3m": "है", "3f": "है", "3n": "है", "3h": "हैं", "2p": "हैं"},
+    "te": {"1s": "ఉన్నాను", "2s": "ఉన్నావు", "3m": "ఉన్నాడు", "3f": "ఉంది", "3n": "ఉంది", "3h": "ఉన్నారు", "2p": "ఉన్నారు"},
+    "ml": {"1s": "ആണ്", "2s": "ആണ്", "3m": "ആണ്", "3f": "ആണ്", "3n": "ആണ്", "3h": "ആണ്", "2p": "ആണ്"},
+}
+_TA_VERB_END = {"1s": "ேன்", "2s": "ாய்", "3m": "ான்", "3f": "ாள்", "3n": "து", "3h": "ார்", "2p": "ீர்கள்"}
+_HI_PROGRESSIVE = {"1s": "रहा हूँ", "2s": "रहे हो", "3m": "रहा है", "3f": "रही है", "3n": "रहा है", "3h": "रहे हैं", "2p": "रहे हैं"}
+_TE_VERB_END = {"1s": "ాను", "2s": "ావు", "3m": "ాడు", "3h": "ారు", "2p": "ారు"}
+
+_WORDS = {  # small function words the patterns need
+    "very": {"en": "very", "ta": "மிகவும்", "hi": "बहुत", "te": "చాలా", "ml": "വളരെ"},
+    "here": {"en": "here", "ta": "இங்கே", "hi": "यहाँ", "te": "ఇక్కడ", "ml": "ഇവിടെ"},
+    "now": {"en": "now", "ta": "இப்போது", "hi": "अभी", "te": "ఇప్పుడు", "ml": "ഇപ്പോൾ"},
+    "this": {"en": "this", "ta": "இது", "hi": "यह", "te": "ఇది", "ml": "ഇത്"},
+    "this_person": {"en": "this", "ta": "இவர்", "hi": "यह", "te": "ఈయన", "ml": "ഇത്"},
+    "where": {"en": "where", "ta": "எங்கே", "hi": "कहाँ", "te": "ఎక్కడ", "ml": "എവിടെ"},
+    "what": {"en": "what", "ta": "என்ன", "hi": "क्या", "te": "ఏమి", "ml": "എന്ത്"},
+    "and": {"en": "and", "ta": "மற்றும்", "hi": "और", "te": "మరియు", "ml": "ഒപ്പം"},
+}
+
+# Adjective forms used after "I am ..." (predicates). Tamil adjectives need an adverbial form,
+# Telugu takes -గా, Malayalam -ആണ്; some feelings are said with a dative subject ("எனக்கு குளிர்கிறது").
+_TA_PREDICATE = {"good": "நன்றாக", "bad": "மோசமாக", "happy": "மகிழ்ச்சியாக", "pleased": "மகிழ்ச்சியாக", "beautiful": "அழகாக",
+                 "new": "புதிதாக", "old": "பழையதாக", "young": "இளமையாக", "poor": "ஏழையாக", "tight": "இறுக்கமாக",
+                 "low": "தாழ்வாக", "shallow": "ஆழமற்றதாக", "alive": "உயிருடன்", "famous": "பிரபலமாக", "long": "நீளமாக",
+                 "wide": "அகலமாக", "narrow": "குறுகலாக", "slow": "மெதுவாக", "dry": "உலர்ந்ததாக", "healthy": "ஆரோக்கியமாக",
+                 "warm": "வெதுவெதுப்பாக"}
+_TA_FEELING = {"sick": "உடம்பு சரியில்லை", "cold": "குளிர்கிறது"}  # "{dative} ..."
+_HI_FEELING = {"cold": "ठंड लग रही है", "warm": "गर्मी लग रही है"}
+_TE_PREDICATE = {"beautiful": "అందంగా", "long": "పొడవుగా", "wide": "వెడల్పుగా", "narrow": "ఇరుకుగా", "old": "పాతగా",
+                 "poor": "పేదగా", "low": "తక్కువగా", "shallow": "లోతు తక్కువగా", "dry": "పొడిగా", "alive": "బ్రతికే",
+                 "famous": "ప్రసిద్ధిగా", "bad": "చెడ్డగా", "young": "చిన్నగా"}
+_TE_GOOD = {"1s": "బాగున్నాను", "2s": "బాగున్నావు", "3m": "బాగున్నాడు", "3f": "బాగుంది", "3n": "బాగుంది", "3h": "బాగున్నారు", "2p": "బాగున్నారు"}
+_TE_FEELING = {"cold": "చలిగా ఉంది", "warm": "వేడిగా ఉంది", "sick": "ఆరోగ్యం బాగాలేదు"}
+_ML_FEELING = {"good": "സുഖമാണ്", "happy": "സന്തോഷമാണ്", "pleased": "സന്തോഷമാണ്", "sick": "അസുഖമാണ്", "cold": "തണുക്കുന്നു",
+               "warm": "ചൂടാണ്", "healthy": "ആരോഗ്യമുണ്ട്"}
+_ML_PREDICATE = {"alive": "ജീവനോടെയുണ്ട്"}
+
+# Places: "to X" and "at X" (irregular forms; the rest follow the rules in _place_form).
+_PLACE_EN = {"house": ("home", "at home"), "school": ("to school", "at school"), "india": ("to India", "in India"),
+             "city": ("to the city", "in the city"), "bedroom": ("to the bedroom", "in the bedroom")}
+_PLACE_TA = {"house": ("வீட்டுக்கு", "வீட்டில்")}
+_PLACE_HI = {"house": ("घर", "घर पर")}
+_PLACE_TE = {"house": ("ఇంటికి", "ఇంట్లో")}
+_PLACE_ML = {"house": ("വീട്ടിലേക്ക്", "വീട്ടിൽ")}
+_NO_ARTICLE = {"shoes", "clothing", "medicine", "transportation", "india"}
+
+_GREETINGS = {
+    "hello": [("Hello!", "வணக்கம்!", "नमस्ते!", "నమస్కారం!", "നമസ്കാരം!"),
+              ("Hello, how are you?", "வணக்கம், எப்படி இருக்கிறீர்கள்?", "नमस्ते, आप कैसे हैं?", "నమస్కారం, మీరు ఎలా ఉన్నారు?", "നമസ്കാരം, സുഖമാണോ?")],
+    "how_are_you": [("How are you?", "எப்படி இருக்கிறீர்கள்?", "आप कैसे हैं?", "మీరు ఎలా ఉన్నారు?", "സുഖമാണോ?"),
+                    ("How are you? I am good.", "எப்படி இருக்கிறீர்கள்? நான் நன்றாக இருக்கிறேன்.", "आप कैसे हैं? मैं अच्छा हूँ।", "మీరు ఎలా ఉన్నారు? నేను బాగున్నాను.", "സുഖമാണോ? എനിക്ക് സുഖമാണ്.")],
+    "alright": [("Alright.", "சரி.", "ठीक है।", "సరే.", "ശരി."),
+                ("I am alright.", "நான் நன்றாக இருக்கிறேன்.", "मैं ठीक हूँ।", "నేను బాగున్నాను.", "എനിക്ക് കുഴപ്പമില്ല.")],
+    "good_morning": [("Good morning!", "காலை வணக்கம்!", "सुप्रभात!", "శుభోదయం!", "സുപ്രഭാതം!"),
+                     ("Good morning, how are you?", "காலை வணக்கம், எப்படி இருக்கிறீர்கள்?", "सुप्रभात, आप कैसे हैं?", "శుభోదయం, మీరు ఎలా ఉన్నారు?", "സുപ്രഭാതം, സുഖമാണോ?")],
+    "good_afternoon": [("Good afternoon!", "மதிய வணக்கம்!", "शुभ दोपहर!", "శుభ మధ్యాహ్నం!", "ശുഭ ഉച്ച!")],
+    "good_evening": [("Good evening!", "மாலை வணக்கம்!", "शुभ संध्या!", "శుభ సాయంత్రం!", "ശുഭ സായാഹ്നം!")],
+    "good_night": [("Good night!", "இனிய இரவு!", "शुभ रात्रि!", "శుభ రాత్రి!", "ശുഭ രാത്രി!"),
+                   ("Good night, sleep well.", "இனிய இரவு, நன்றாக தூங்குங்கள்.", "शुभ रात्रि, अच्छे से सोना।", "శుభ రాత్రి, బాగా నిద్రపోండి.", "ശുഭ രാത്രി, നന്നായി ഉറങ്ങൂ.")],
+    "thank_you": [("Thank you!", "நன்றி!", "धन्यवाद!", "ధన్యవాదాలు!", "നന്ദി!"),
+                  ("Thank you very much.", "மிக்க நன்றி.", "बहुत धन्यवाद।", "చాలా ధన్యవాదాలు.", "വളരെ നന്ദി."),
+                  ("Thank you for your help.", "உங்கள் உதவிக்கு நன்றி.", "आपकी मदद के लिए धन्यवाद।", "మీ సహాయానికి ధన్యవాదాలు.", "നിങ്ങളുടെ സഹായത്തിന് നന്ദി.")],
+}
+_TIME_PHRASES = {
+    "thursday": [("Today is Thursday.", "இன்று வியாழன்.", "आज गुरुवार है।", "ఈరోజు గురువారం.", "ഇന്ന് വ്യാഴാഴ്ചയാണ്."),
+                 ("On Thursday.", "வியாழன் அன்று.", "गुरुवार को।", "గురువారం నాడు.", "വ്യാഴാഴ്ച.")],
+    "month": [("One month.", "ஒரு மாதம்.", "एक महीना।", "ఒక నెల.", "ഒരു മാസം."),
+              ("Next month.", "அடுத்த மாதம்.", "अगले महीने।", "వచ్చే నెల.", "അടുത്ത മാസം.")],
+    "hour": [("One hour.", "ஒரு மணி நேரம்.", "एक घंटा।", "ఒక గంట.", "ഒരു മണിക്കൂർ."),
+             ("After one hour.", "ஒரு மணி நேரம் கழித்து.", "एक घंटे बाद।", "ఒక గంట తర్వాత.", "ഒരു മണിക്കൂർ കഴിഞ്ഞ്.")],
+    "minute": [("One minute.", "ஒரு நிமிடம்.", "एक मिनट।", "ఒక నిమిషం.", "ഒരു മിനിറ്റ്."),
+               ("Wait a minute.", "ஒரு நிமிடம் காத்திருங்கள்.", "एक मिनट रुको।", "ఒక నిమిషం ఆగండి.", "ഒരു മിനിറ്റ് കാത്തിരിക്കൂ.")],
+}
+_TIME_PREFIX = {
+    "thursday": ("On Thursday", "வியாழன் அன்று", "गुरुवार को", "గురువారం", "വ്യാഴാഴ്ച"),
+    "month": ("Next month", "அடுத்த மாதம்", "अगले महीने", "వచ్చే నెల", "അടുത്ത മാസം"),
+    "hour": ("In one hour", "ஒரு மணி நேரத்தில்", "एक घंटे में", "ఒక గంటలో", "ഒരു മണിക്കൂറിൽ"),
+    "minute": ("In one minute", "ஒரு நிமிடத்தில்", "एक मिनट में", "ఒక నిమిషంలో", "ഒരു മിനിറ്റിൽ"),
+}
+
+
+def _w(key: str, lang: str) -> str:
+    return _WORDS[key].get(lang) or _WORDS[key]["en"]
+
+
+def _pronoun(label: str, lang: str, case: str = "subject") -> str:
+    forms = PRONOUNS[label][lang]
+    position = {"subject": 0, "object": 1, "possessive": 2, "dative": 3}[case]
+    if lang == "en" and case == "dative":
+        position = 0  # "I want", not "me want"
+    return forms[min(position, len(forms) - 1)]
+
+
+def _possessive(owner: str, noun: str, lang: str) -> str:
+    """'my' agreeing with the noun: Hindi gender (मेरा/मेरी), Telugu family 'మా' (our) for one's own relatives."""
+    if owner not in PRONOUNS:
+        return ""
+    word = _pronoun(owner, lang, "possessive")
+    if lang == "hi" and noun in HI_FEMININE and word.endswith("ा"):
+        return word[:-1] + "ी"
+    if lang == "te" and owner == "i" and noun in PEOPLE:
+        return "మా"
+    return word
+
+
+def _person(label: str, kind: str) -> str:
+    if kind == "pronoun" and label in PRONOUNS:
+        return PRONOUNS[label]["person"]
+    if label in PEOPLE:
+        return "3h"
+    return "3n"
+
+
+def _english_ing(verb: str) -> str:
+    if verb.endswith("ie"):
+        return verb[:-2] + "ying"
+    if verb.endswith("e") and not verb.endswith("ee"):
+        return verb[:-1] + "ing"
+    if len(verb) <= 4 and re.search(r"[^aeiou][aeiou][^aeiouwxy]$", verb):
+        return verb + verb[-1] + "ing"
+    return verb + "ing"
+
+
+def _english_s(verb: str) -> str:
+    if re.search(r"[^aeiou]y$", verb):
+        return verb[:-1] + "ies"
+    if re.search(r"(o|s|x|z|ch|sh)$", verb):
+        return verb + "es"
+    return verb + "s"
+
+
+def _is_dative(verb: str) -> bool:
+    return bool(VERBS.get(verb, {}).get("dative"))
+
+
+def _verb(verb: str, lang: str, person: str) -> str:
+    """Present-tense form of a verb for a subject (progressive in English and Hindi)."""
+    entry = VERBS.get(verb)
+    if entry is None:  # a sign taught outside the dictionary: English only
+        base = readable(verb)
+        if lang == "en":
+            return f"{_BE['en'][person]} {_english_ing(base)}"
+        return base
+    if entry.get("dative"):
+        return entry[lang] if lang != "en" else (entry["en"] if person in ("1s", "2s", "2p") else _english_s(entry["en"]))
+    if lang == "en":
+        return f"{_BE['en'][person]} {_english_ing(entry['en'])}"
+    if lang == "ta":
+        return entry["ta"] + _TA_VERB_END[person]
+    if lang == "hi":
+        return f"{entry['hi']} {_HI_PROGRESSIVE[person]}"
+    if lang == "te":
+        form = entry["te"]
+        if person in ("3f", "3n"):
+            return form[:-7] + "ుంది" if form.endswith("ున్నాను") else form
+        return form[:-3] + _TE_VERB_END[person] if form.endswith("ాను") else form
+    return entry["ml"]
+
+
+def _question(verb_form: str, lang: str) -> str:
+    """'you are going' -> 'are you going?' in each language (suffix questions in the Indian ones)."""
+    if lang == "ta":
+        return (verb_form[:-1] if verb_form.endswith("\u0bcd") else verb_form) + "ா"
+    if lang == "te":
+        return (verb_form[:-1] + "ా") if verb_form.endswith("ు") else verb_form + "ా"
+    if lang == "ml":
+        return (verb_form[:-1] + "ോ") if verb_form.endswith("ു") else verb_form + "ോ"
+    return verb_form
+
+
+def _article(label: str, lang: str) -> str:
+    word = display(label, "en")
+    if lang != "en" or label in _NO_ARTICLE or label in PEOPLE or not in_dictionary(label):
+        return display(label, lang)
+    return ("an " if word[0].lower() in "aeiou" else "a ") + word
+
+
+def _hi_adjective(adjective: str, subject_label: str, subject_kind: str) -> str:
+    feminine = subject_label in HI_FEMININE or (subject_kind == "pronoun" and subject_label == "she")
+    if feminine and adjective.endswith("ा"):
+        return adjective[:-1] + "ी"
+    if subject_kind == "pronoun" and subject_label in ("you", "you_plural") and adjective.endswith("ा"):
+        return adjective[:-1] + "े"
+    return adjective
+
+
+def _ta_adverb(label: str) -> str:
+    if label in _TA_PREDICATE:
+        return _TA_PREDICATE[label]
+    word = display(label, "ta")
+    if not in_dictionary(label):
+        return word
+    if word.endswith("ான"):
+        return word[:-2] + "ாக"
+    if word.endswith("\u0bcd"):
+        return word[:-1] + "ாக"
+    if word[-1] in "ைிீே":
+        return word + "யாக"
+    if word[-1] in "ாூு":
+        return word + "வாக"
+    return word + "தாக"
+
+
+def _te_adverb(label: str) -> str:
+    if label in _TE_PREDICATE:
+        return _TE_PREDICATE[label]
+    word = display(label, "te")
+    if not in_dictionary(label) or word.endswith("గా"):
+        return word
+    return word + "గా"
+
+
+def _ml_predicate(label: str) -> str:
+    if label in _ML_PREDICATE:
+        return _ML_PREDICATE[label]
+    word = display(label, "ml")
+    if not in_dictionary(label):
+        return word + " ആണ്"
+    if word.endswith("ം"):
+        return word[:-1] + "മാണ്"
+    if word.endswith("\u0d4d"):
+        return word[:-1] + "ാണ്"
+    chillu = {"\u0d7b": "നാണ്", "\u0d7c": "റാണ്", "\u0d7d": "ലാണ്", "\u0d7e": "ളാണ്", "\u0d7a": "ണാണ്"}
+    if word[-1] in chillu:
+        return word[:-1] + chillu[word[-1]]
+    if unicodedata.category(word[-1]) in _MARKS or word_type(label) == "colour":
+        return word + "യാണ്"
+    return word + "താണ്"
+
+
+def _predicate(adjective: str, lang: str, subject: str, subject_kind: str, very: bool = False) -> str:
+    """'I am good' with the subject already chosen: subject word + the right adjective predicate."""
+    person = _person(subject, subject_kind)
+    pronoun = subject_kind == "pronoun" and subject in PRONOUNS
+    feeling = pronoun and subject != "it"  # "I feel cold" forms are for people, not things
+    very_word = (_w("very", lang) + " ") if very else ""
+    if lang == "en":
+        who = _pronoun(subject, "en") if pronoun else ("my " if subject in PEOPLE else "the ") + display(subject, "en")
+        who = who[0].upper() + who[1:]
+        return f"{who} {_BE['en'][person]} {very_word}{display(adjective, 'en')}"
+    if lang == "ta":
+        if adjective in _TA_FEELING and feeling:
+            return f"{_pronoun(subject, 'ta', 'dative')} {very_word}{_TA_FEELING[adjective]}"
+        who = _pronoun(subject, "ta") if pronoun else (("என் " if subject in PEOPLE else "") + display(subject, "ta"))
+        return f"{who} {very_word}{_ta_adverb(adjective)} {_BE['ta'][person]}"
+    if lang == "hi":
+        if adjective in _HI_FEELING and feeling:
+            return f"{_pronoun(subject, 'hi', 'dative')} {very_word}{_HI_FEELING[adjective]}"
+        who = _pronoun(subject, "hi") if pronoun else ((_possessive("i", subject, "hi") + " ") if subject in PEOPLE else "") + display(subject, "hi")
+        return f"{who} {very_word}{_hi_adjective(display(adjective, 'hi'), subject, subject_kind)} {_BE['hi'][person]}"
+    if lang == "te":
+        if adjective in _TE_FEELING and feeling:
+            return f"{_pronoun(subject, 'te', 'dative')} {very_word}{_TE_FEELING[adjective]}"
+        who = _pronoun(subject, "te") if pronoun else (("మా " if subject in PEOPLE else "") + display(subject, "te"))
+        if adjective == "good":
+            return f"{who} {very_word}{_TE_GOOD[person]}"
+        return f"{who} {very_word}{_te_adverb(adjective)} {_BE['te'][person]}"
+    if adjective in _ML_FEELING and feeling:
+        return f"{_pronoun(subject, 'ml', 'dative')} {very_word}{_ML_FEELING[adjective]}"
+    who = _pronoun(subject, "ml") if pronoun else (("എന്റെ " if subject in PEOPLE else "") + display(subject, "ml"))
+    return f"{who} {very_word}{_ml_predicate(adjective)}"
+
+
+def _place_form(label: str, lang: str, case: str) -> str:
+    """'to school' / 'at school' in each language ('to' = dative, 'at' = locative)."""
+    to = case == "to"
+    overrides = {"en": _PLACE_EN, "ta": _PLACE_TA, "hi": _PLACE_HI, "te": _PLACE_TE, "ml": _PLACE_ML}[lang]
+    if label in overrides:
+        return overrides[label][0 if to else 1]
+    word = display(label, lang)
+    if lang == "en" or not in_dictionary(label):
+        return ("to the " if to else "at the ") + word if lang == "en" else word
+    if lang == "hi":
+        return word if to else word + " में"
+    if lang == "ta":
+        if word.endswith("ம்"):
+            return word[:-2] + ("த்துக்கு" if to else "த்தில்")
+        if word.endswith("\u0bcd"):
+            return word[:-1] + ("ுக்கு" if to else "ில்")
+        if word[-1] in "ாூ":
+            return word + ("வுக்கு" if to else "வில்")
+        if word[-1] in "ிீைே":
+            return word + ("க்கு" if to else "யில்")
+        if word[-1] == "ு":
+            return word[:-1] + ("ுக்கு" if to else "ில்")
+        return word + ("வுக்கு" if to else "வில்")
+    if lang == "te":
+        if word.endswith("ం"):
+            return word[:-1] + "ానికి" if to else word + "లో"
+        if word.endswith("\u0c4d"):
+            return word + "\u200c" + ("కి" if to else "లో")
+        return word + ("కి" if to else "లో")
+    # Malayalam
+    if word.endswith("ം"):
+        return word[:-1] + ("ത്തിലേക്ക്" if to else "ത്തിൽ")
+    if word.endswith("\u0d4d"):
+        return word[:-1] + ("ിലേക്ക്" if to else "ിൽ")
+    chillu = {"\u0d7b": "ന", "\u0d7c": "റ", "\u0d7d": "ല", "\u0d7e": "ള", "\u0d7a": "ണ"}
+    if word[-1] in chillu:
+        return word[:-1] + chillu[word[-1]] + ("ിലേക്ക്" if to else "ിൽ")
+    return word + ("യിലേക്ക്" if to else "യിൽ")
+
+
+def _object_form(label: str, lang: str, verb: str | None = None, possessive: str | None = None) -> str:
+    """A noun as the object of a verb ('my mother' / 'அம்மாவை'); things stay in the plain form."""
+    word = display(label, lang)
+    person = label in PEOPLE
+    if lang == "en":
+        owner = (_possessive(possessive, label, "en") + " ") if possessive and person else ""
+        if owner or label in _NO_ARTICLE or verb == "like" or word_type(label) == "colour":
+            return owner + word  # "I like fish", "I like blue"
+        return _article(label, "en")
+    if not in_dictionary(label):
+        return word
+    owner = (_possessive(possessive, label, lang) + " ") if possessive and person else ""
+    if not person:
+        return owner + word
+    if lang == "hi":
+        return owner + (word + " की" if verb == "help" else word)
+    if lang == "ta":
+        if verb == "help":
+            return owner + (word[:-1] + "ுக்கு" if word.endswith("\u0bcd") else word + ("க்கு" if word[-1] in "ிீைே" else "வுக்கு"))
+        if word.endswith("\u0bcd"):
+            return owner + word[:-1] + "ை"
+        return owner + word + ("யை" if word[-1] in "ிீைே" else "வை")
+    if lang == "te":
+        if verb == "help":
+            return owner + word + "కి"
+        if word.endswith("ుడు"):
+            return owner + word[:-2] + "డిని"
+        return owner + word + "ని"
+    chillu = {"\u0d7b": "നെ", "\u0d7c": "റെ", "\u0d7d": "ലെ", "\u0d7e": "ളെ", "\u0d7a": "ണെ"}
+    if word[-1] in chillu:
+        return owner + word[:-1] + chillu[word[-1]]
+    if word.endswith("\u0d4d"):
+        return owner + word[:-1] + "ിനെ"
+    return owner + word + "യെ"
+
+
+def _subject(label: str | None, lang: str, verb: str | None = None) -> tuple[str, str, str]:
+    """(subject word, person key, kind) for a sentence; 'I' when no pronoun was signed."""
+    label = label or "i"
+    kind = "pronoun" if label in PRONOUNS else word_type(label)
+    person = _person(label, kind)
+    if kind == "pronoun":
+        case = "dative" if verb and _is_dative(verb) else "subject"
+        return _pronoun(label, lang, case), person, kind
+    owner = (_possessive("i", label, lang) + " ") if label in PEOPLE else ""
+    return owner + display(label, lang), person, kind
+
+
+def _clause(lang: str, subject: str | None, verb: str | None, obj: str | None, place: str | None,
+            adjective: str | None, now: bool = False, question: bool = False) -> str:
+    """One present-tense sentence from the roles that were signed (SOV in the Indian languages)."""
+    if adjective and not verb:
+        who = subject or "i"
+        kind = "pronoun" if who in PRONOUNS else word_type(who)
+        return _predicate(adjective, lang, who, kind)
+    who, person, _kind = _subject(subject, lang, verb)
+    if not verb:
+        if obj:
+            return _own_sentence(lang, subject or "i", obj)
+        if place:
+            return _at_place(lang, subject or "i", place)
+        return _here_sentence(lang, subject or "i")
+    verb_form = _verb(verb, lang, person)
+    dative = _is_dative(verb)
+    object_word = _object_form(obj, lang, verb, possessive=(subject or "i") if obj in PEOPLE else None) if obj else ""
+    if dative and not obj and not place:
+        object_word = _w("this", lang)
+    place_word = _place_form(place, lang, "to" if verb in MOTION_VERBS else "at") if place else ""
+    now_word = _w("now", lang) if now else ""
+    if lang == "en":
+        parts = [who, verb_form, object_word, place_word, now_word]
+        sentence = " ".join(part for part in parts if part)
+        if question and subject == "you":
+            words = sentence.split(" ")
+            sentence = " ".join([words[1], words[0]] + words[2:])
+        return sentence
+    if lang == "hi" and question:
+        return "क्या " + " ".join(part for part in [who, now_word, object_word, place_word, verb_form] if part)
+    parts = [who, now_word, object_word, place_word, _question(verb_form, lang) if question else verb_form]
+    return " ".join(part for part in parts if part)
+
+
+def _own_sentence(lang: str, owner: str, noun: str, explicit: bool = False) -> str:
+    """'This is my mother' / 'This is a bus' / 'This is my bus' (when the pronoun was signed too)."""
+    person = noun in PEOPLE
+    owned = person or explicit
+    if lang == "en":
+        thing = f"{_possessive(owner, noun, 'en')} {display(noun, 'en')}" if owned else _article(noun, "en")
+        return f"This is {thing}"
+    possessive = (_possessive(owner, noun, lang) + " ") if owned else ""
+    this = _w("this_person" if person else "this", lang)
+    if lang == "te" and person and noun in FEMININE:
+        this = "ఈమె"
+    if lang == "hi":
+        return f"{this} {possessive}{display(noun, 'hi')} है"
+    if lang == "ml":
+        return f"{this} {possessive}{display(noun, 'ml')} ആണ്"
+    return f"{this} {possessive}{display(noun, lang)}"
+
+
+def _want_sentence(lang: str, owner: str, noun: str) -> str:
+    who = _pronoun(owner, lang, "dative")
+    verb = VERBS["want"]
+    if lang == "en":
+        return f"{who[0].upper() + who[1:]} {_verb('want', 'en', PRONOUNS[owner]['person'])} {_article(noun, 'en')}"
+    return f"{who} {display(noun, lang)} {verb[lang]}"
+
+
+def _at_place(lang: str, subject: str, place: str, going: bool = False) -> str:
+    who, person, _kind = _subject(subject, lang)
+    if going:
+        return _clause(lang, subject, "go", None, place, None)
+    if lang == "en":
+        return f"{who[0].upper() + who[1:]} {_BE['en'][person]} {_place_form(place, 'en', 'at')}"
+    be = {"ta": _BE["ta"][person], "hi": _BE["hi"][person], "te": _BE["te"][person], "ml": "ഉണ്ട്"}[lang]
+    return f"{who} {_place_form(place, lang, 'at')} {be}"
+
+
+def _here_sentence(lang: str, subject: str) -> str:
+    who, person, _kind = _subject(subject, lang)
+    if lang == "en":
+        return f"{who[0].upper() + who[1:]} {_BE['en'][person]} here"
+    be = {"ta": _BE["ta"][person], "hi": _BE["hi"][person], "te": _BE["te"][person], "ml": "ഉണ്ട്"}[lang]
+    return f"{who} {_w('here', lang)} {be}"
+
+
+def _where(lang: str, noun: str, owner: str | None = None) -> str:
+    person = noun in PEOPLE
+    if lang == "en":
+        thing = ("my " + display(noun, "en")) if person else ("the " + display(noun, "en") if noun not in _NO_ARTICLE else display(noun, "en"))
+        return f"Where is {thing}?"
+    possessive = (_possessive(owner or "i", noun, lang) + " ") if person else ""
+    word = possessive + display(noun, lang)
+    if lang == "hi":
+        return f"{word} कहाँ {'हैं' if person else 'है'}?"
+    return f"{word} {_w('where', lang)}?"
+
+
+def _finish(sentence: str, lang: str, question: bool = False) -> str:
+    sentence = re.sub(r"\s+", " ", sentence).strip()
+    if lang == "en" and sentence:
+        sentence = sentence[0].upper() + sentence[1:]
+    if sentence and sentence[-1] not in ".!?।":
+        sentence += "?" if question else ("।" if lang == "hi" else ".")
+    return sentence
+
+
+def _after_comma(sentence: str, lang: str) -> str:
+    """'I am good.' -> 'i am good.' is wrong in English: lower-case only when the first word is not I."""
+    if lang != "en" or not sentence or sentence.startswith("I ") or sentence.startswith("I'"):
+        return sentence
+    return sentence[0].lower() + sentence[1:]
+
+
+def _roles(items: list[tuple[str, str]]) -> dict:
+    roles = {"pronoun": None, "verb": None, "adjective": None, "place": None, "nouns": [], "extra": []}
+    for label, kind in items:
+        if kind == "pronoun" and roles["pronoun"] is None:
+            roles["pronoun"] = label
+        elif kind == "verb" and roles["verb"] is None:
+            roles["verb"] = label
+        elif kind in ("adjective", "colour") and roles["adjective"] is None:
+            roles["adjective"] = label
+        elif kind == "place" and roles["place"] is None:
+            roles["place"] = label
+        elif kind in ("noun", "place"):
+            roles["nouns"].append(label)
+        else:
+            roles["extra"].append(label)
+    return roles
+
+
+def _what_want(lang: str, verb: str) -> str:
+    who = _pronoun("you", lang, "dative")
+    if lang == "en":
+        return f"What do you {VERBS[verb]['en']}"
+    if lang == "hi":
+        return f"{who} क्या {VERBS[verb]['hi']}"
+    return f"{who} {_w('what', lang)} {VERBS[verb][lang]}"
+
+
+def _possessed_predicate(lang: str, owner: str, noun: str, adjective: str) -> str:
+    """'My bus is good' / 'என் பஸ் நன்றாக இருக்கிறது'."""
+    person = _person(noun, "noun")
+    possessive = _possessive(owner, noun, lang)
+    word = display(noun, lang)
+    if lang == "en":
+        return f"{possessive} {word} {_BE['en'][person]} {display(adjective, 'en')}"
+    if lang == "ta":
+        return f"{possessive} {word} {_ta_adverb(adjective)} {_BE['ta'][person]}"
+    if lang == "hi":
+        return f"{possessive} {word} {_hi_adjective(display(adjective, 'hi'), noun, 'noun')} {_BE['hi'][person]}"
+    if lang == "te":
+        return f"{possessive} {word} {_TE_GOOD[person] if adjective == 'good' else _te_adverb(adjective) + ' ' + _BE['te'][person]}"
+    return f"{possessive} {word} {_ml_predicate(adjective)}"
+
+
+def _attributive(lang: str, adjective: str, noun: str) -> str:
+    """'This is a good bus' / 'இது நல்ல பஸ்'."""
+    adjective_word = display(adjective, lang)
+    noun_word = display(noun, lang)
+    if lang == "en":
+        article = "an" if adjective_word[0].lower() in "aeiou" else "a"
+        return f"This is {article} {adjective_word} {noun_word}"
+    if lang == "hi":
+        return f"यह {_hi_adjective(adjective_word, noun, 'noun')} {noun_word} है"
+    if lang == "ml":
+        return f"ഇത് {adjective_word} {noun_word} ആണ്"
+    return f"{_w('this', lang)} {adjective_word} {noun_word}"
+
+
+def _and_list(lang: str, nouns: list[str]) -> str:
+    words = [display(noun, lang) for noun in nouns]
+    if lang in ("ta", "ml") and all(in_dictionary(noun) for noun in nouns):
+        return " ".join(_conjunctive(word, lang) for word in words)  # அப்பாவும் அம்மாவும் / അച്ഛനും അമ്മയും
+    return ", ".join(words[:-1]) + f" {_w('and', lang)} " + words[-1]
+
+
+def _conjunctive(word: str, lang: str) -> str:
+    """X-um ('and X') in Tamil and Malayalam."""
+    if lang == "ta":
+        if word.endswith("\u0bcd"):
+            return word[:-1] + "ும்"
+        if word[-1] in "ிீைே":
+            return word + "யும்"
+        return word + "வும்"
+    chillu = {"\u0d7b": "നും", "\u0d7c": "റും", "\u0d7d": "ലും", "\u0d7e": "ളും", "\u0d7a": "ണും"}
+    if word[-1] in chillu:
+        return word[:-1] + chillu[word[-1]]
+    if word.endswith("\u0d4d"):
+        return word[:-1] + "ും"
+    if word.endswith("ം"):
+        return word[:-1] + "വും"
+    return word + "യും"
+
+
+def _chunk_sentences(items: list[tuple[str, str]], lang: str) -> list[tuple[str, str]]:
+    """Sentences (English, chosen language) for a short run of signs without greetings or time words."""
+    roles = _roles(items)
+    pronoun, verb, adjective, place = roles["pronoun"], roles["verb"], roles["adjective"], roles["place"]
+    nouns = roles["nouns"]
+    noun = nouns[0] if nouns else None
+    labels = [label for label, _kind in items]
+
+    def both(make) -> tuple[str, str]:
+        return make("en"), make(lang)
+
+    out: list[tuple[str, str]] = []
+    if verb:
+        out.append(both(lambda code: _finish(_clause(code, pronoun, verb, noun, place, adjective), code)))
+        if not noun and not place and not adjective:
+            if _is_dative(verb):
+                out.append(both(lambda code: _finish(_what_want(code, verb), code, question=True)))
+            elif pronoun in (None, "i"):
+                out.append(both(lambda code: _finish(_clause(code, pronoun, verb, None, None, None, now=True), code)))
+            else:
+                out.append(both(lambda code: _finish(_clause(code, pronoun, verb, None, None, None, question=True), code, question=True)))
+        return out
+    if adjective:
+        subject = pronoun or noun or "i"
+        if not pronoun and not noun and word_type(adjective) == "colour":
+            out.append(both(lambda code: _finish(_predicate(adjective, code, "it", "pronoun"), code)))
+            out.append(both(lambda code: _finish(_clause(code, "i", "like", adjective, None, None), code)))
+        elif not pronoun and not noun:
+            out.append(both(lambda code: _finish(_predicate(adjective, code, "i", "pronoun"), code)))
+            out.append(both(lambda code: _finish(_predicate(adjective, code, "it", "pronoun"), code)))
+            out.append(both(lambda code: _finish(_predicate(adjective, code, "i", "pronoun", very=True), code)))
+        elif pronoun and noun:
+            out.append(both(lambda code: _finish(_possessed_predicate(code, pronoun, noun, adjective), code)))
+        else:
+            kind = "pronoun" if subject in PRONOUNS else word_type(subject)
+            out.append(both(lambda code: _finish(_predicate(adjective, code, subject, kind), code)))
+            if noun and noun not in PEOPLE:
+                out.append(both(lambda code: _finish(_attributive(code, adjective, noun), code)))
+            else:
+                out.append(both(lambda code: _finish(_predicate(adjective, code, subject, kind, very=True), code)))
+        return out
+    if place:
+        subject = pronoun or "i"
+        out.append(both(lambda code: _finish(_at_place(code, subject, place, going=True), code)))
+        out.append(both(lambda code: _finish(_at_place(code, subject, place), code)))
+        if not pronoun and not noun:
+            out.append(both(lambda code: _finish(_where(code, place), code, question=True)))
+        return out
+    if noun:
+        owner = pronoun or "i"
+        if len(nouns) >= 2:
+            out.append(both(lambda code: _finish(_and_list(code, nouns), code)))
+            return out
+        out.append(both(lambda code: _finish(_own_sentence(code, owner, noun, explicit=bool(pronoun)), code)))
+        if noun in PEOPLE:
+            out.append(both(lambda code: _finish(_here_sentence(code, noun), code)))
+            out.append(both(lambda code: _finish(_where(code, noun, owner), code, question=True)))
+        else:
+            out.append(both(lambda code: _finish(_want_sentence(code, owner, noun), code)))
+            out.append(both(lambda code: _finish(_where(code, noun), code, question=True)))
+        return out
+    if pronoun:
+        out.append(both(lambda code: _finish(_here_sentence(code, pronoun), code)))
+        out.append(both(lambda code: _finish(_predicate("good", code, pronoun, "pronoun"), code)))
+        return out
+    if labels:  # question words or unknown types: just the words
+        out.append(both(lambda code: _finish(" ".join(display(label, code) for label in labels), code)))
+    return out
+
+
+def suggest(labels: list[str], lang: str = "en", pos: dict[str, str] | None = None, limit: int = 4) -> list[dict]:
+    """Sentences a person may mean by these signs, most likely first.
+
+    Each: {"text": sentence in the chosen language, "en": the English sentence, "labels": the signs}.
+    Only a suggestion: the recognized signs themselves are never changed.
+    """
+    lang = lang if lang in LANGUAGES else "en"
+    pos = pos or {}
+    items: list[tuple[str, str]] = []
+    for label in labels:
+        if label and (not items or items[-1][0] != label):  # the same sign twice in a row counts once
+            items.append((label, word_type(label, pos.get(label))))
+    if not items:
+        return []
+    greetings = [label for label, kind in items if kind == "greeting"]
+    times = [label for label, kind in items if kind == "time"]
+    rest = [(label, kind) for label, kind in items if kind not in ("greeting", "time")]
+
+    sentences: list[tuple[str, str]] = []
+    if rest:
+        chunks = [rest[index:index + 3] for index in range(0, len(rest), 3)]
+        firsts = [_chunk_sentences(chunk, lang) for chunk in chunks]
+        if len(chunks) == 1:
+            sentences.extend(firsts[0])
+        else:
+            joined_en = " ".join(options[0][0] for options in firsts if options)
+            joined_lang = " ".join(options[0][1] for options in firsts if options)
+            sentences.append((joined_en, joined_lang))
+    for label in reversed(times):
+        prefix = _TIME_PREFIX.get(label)
+        if sentences and prefix:
+            sentences = [(f"{prefix[0]}, {_after_comma(en, 'en')}", f"{prefix[_LANG_INDEX[lang]]}, {_after_comma(other, lang)}")
+                         for en, other in sentences]
+        elif not sentences:
+            sentences.extend((phrase[0], phrase[_LANG_INDEX[lang]]) for phrase in _TIME_PHRASES.get(label, [(display(label, "en"), display(label, lang))]))
+    for label in reversed(greetings):
+        phrases = _GREETINGS.get(label) or [(display(label, "en") + "!",) * 5]
+        hello_en, hello_lang = phrases[0][0].rstrip("!.?"), phrases[0][_LANG_INDEX[lang]].rstrip("!.?")
+        if sentences:
+            sentences = [(f"{hello_en}, {_after_comma(en, 'en')}", f"{hello_lang}, {_after_comma(other, lang)}")
+                         for en, other in sentences]
+        else:
+            sentences.extend((phrase[0], phrase[_LANG_INDEX[lang]]) for phrase in phrases)
+    seen: set[str] = set()
+    out: list[dict] = []
+    for en, other in sentences:
+        if other in seen:
+            continue
+        seen.add(other)
+        out.append({"text": other, "en": en, "labels": [label for label, _kind in items]})
+        if len(out) >= limit:
+            break
+    return out

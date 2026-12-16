@@ -185,7 +185,7 @@ def verify_user(token: str) -> dict:
 _examples: dict[str, dict] = {}
 _state = {"latest": "", "loaded_at": 0.0}
 _examples_lock = threading.Lock()
-_EXAMPLE_FIELDS = "id,label,kind,owner,frames,updated_at,clip_path,aspect:gate->>aspect"
+_EXAMPLE_FIELDS = "id,label,kind,owner,frames,updated_at,clip_path,aspect:gate->>aspect,pos:gate->>pos"
 
 
 def _to_example(record: dict) -> dict | None:
@@ -201,7 +201,7 @@ def _to_example(record: dict) -> dict | None:
         aspect = None
     return {"id": str(record["id"]), "label": record["label"], "kind": record.get("kind") or "isl_variant",
             "owner": str(record.get("owner") or ""), "frames": frames, "updated": record.get("updated_at") or "",
-            "clip_path": record.get("clip_path") or None, "aspect": aspect}
+            "clip_path": record.get("clip_path") or None, "aspect": aspect, "pos": record.get("pos") or None}
 
 
 def team_examples() -> list[dict]:

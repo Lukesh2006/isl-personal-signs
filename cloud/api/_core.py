@@ -495,21 +495,23 @@ def vocabulary_stats(examples: list[dict]) -> dict:
 # Showing a sign (text to sign) -------------------------------------------------------
 
 def vocabulary(examples: list[dict]) -> list[dict]:
-    """Every taught sign by name: how many examples, whether it can be recognized and shown."""
+    """Every taught sign by name: how many examples, whether it can be recognized and shown, its word type."""
     by_label: dict[str, list[dict]] = {}
     for item in examples:
         by_label.setdefault(item["label"], []).append(item)
-    return [
-        {
+    signs = []
+    for label, items in sorted(by_label.items()):
+        pos_votes = [item.get("pos") for item in items if item.get("pos")]
+        signs.append({
             "label": label,
             "examples": len(items),
             "ready": len(items) >= MIN_EXAMPLES_PER_SIGN,
             "has_clip": any(item.get("clip_path") for item in items),
             "kind": max(sorted({item.get("kind") or DEFAULT_KIND for item in items}),
                         key=[item.get("kind") or DEFAULT_KIND for item in items].count),
-        }
-        for label, items in sorted(by_label.items())
-    ]
+            "pos": max(sorted(set(pos_votes)), key=pos_votes.count) if pos_votes else None,
+        })
+    return signs
 
 
 # Words that ISL leaves out (articles, "is/am/are", most prepositions) are skipped

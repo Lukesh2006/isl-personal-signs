@@ -20,6 +20,7 @@ CLOUD_API = Path(__file__).resolve().parents[1] / "cloud" / "api"
 sys.path.insert(0, str(CLOUD_API))
 core = importlib.import_module("_core")
 store = importlib.import_module("_supabase")
+grammar = importlib.import_module("_grammar")
 
 
 def _sequence(offset=0.0, motion=0.15, seed=0, frames=16, hands=True, face=False):
@@ -172,7 +173,87 @@ class TextToSign(unittest.TestCase):
 
     def test_vocabulary_lists_names_only(self):
         items = [{"label": "hi", "owner": "a", "frames": _person(), "clip_path": "x", "kind": "isl_variant"}] * 3
-        self.assertEqual(core.vocabulary(items), [{"label": "hi", "examples": 3, "ready": True, "has_clip": True, "kind": "isl_variant"}])
+        self.assertEqual(core.vocabulary(items), [{"label": "hi", "examples": 3, "ready": True, "has_clip": True, "kind": "isl_variant", "pos": None}])
+        items[0] = {**items[0], "pos": "verb"}
+        self.assertEqual(core.vocabulary(items)[0]["pos"], "verb")
+
+
+class Languages(unittest.TestCase):
+    """The five-language dictionary and the rule-based grammar (cloud/api/_grammar.py)."""
+
+    KNOWN = set(grammar.WORDS) | {"go", "eat", "help", "want", "like", "thankyou", "water"}
+
+    def labels(self, text, lang="en"):
+        parts = grammar.parse(text, self.KNOWN, lang)
+        return [p["label"] if p["label"] else ("~" if p["filler"] else "?") for p in parts]
+
+    def test_lexicon_files_are_up_to_date(self):
+        import subprocess
+
+        build = Path(__file__).resolve().parents[1] / "cloud" / "lexicon" / "build.py"
+        result = subprocess.run([sys.executable, str(build), "--check"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        page = json.loads((Path(__file__).resolve().parents[1] / "cloud" / "public" / "lexicon.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(page["languages"]), ["en", "ta", "hi", "te", "ml"])
+        self.assertEqual(page["words"]["bus"], {"type": "noun", "en": "bus", "ta": "பஸ்", "hi": "बस", "te": "బస్సు", "ml": "ബസ്"})
+
+    def test_every_word_has_all_five_languages(self):
+        for label, entry in grammar.WORDS.items():
+            self.assertEqual(len(entry), 7, label)
+            self.assertTrue(all(entry[1:6]), label)
+        for label, verb in grammar.VERBS.items():
+            self.assertTrue(all(verb[code] for code in grammar.LANGS), label)
+
+    def test_only_the_taught_word_is_signed(self):
+        # "this is bus" -> just BUS; the fillers are marked so the page can grey them out
+        self.assertEqual(self.labels("this is bus"), ["~", "~", "bus"])
+        self.assertEqual(self.labels("இது பஸ்", "ta"), ["~", "bus"])
+        self.assertEqual(self.labels("यह बस है", "hi"), ["~", "bus", "~"])
+        self.assertEqual(self.labels("ఇది బస్సు", "te"), ["~", "bus"])
+        self.assertEqual(self.labels("ഇത് ബസ് ആണ്", "ml"), ["~", "bus", "~"])
+        self.assertEqual(self.labels("it"), ["it"])  # alone, the IT sign itself
+
+    def test_any_script_and_romanised_spellings(self):
+        self.assertEqual(self.labels("vanakkam nandri"), ["hello", "thank_you"])
+        self.assertEqual(self.labels("main school ja raha hoon", "hi"), ["i", "school", "go", "~", "~"])
+        self.assertEqual(self.labels("நான் பள்ளிக்கு போகிறேன்", "ta"), ["i", "school", "go"])  # glued case ending, conjugated verb
+        self.assertEqual(self.labels("ഞാൻ സ്കൂളിൽ ആണ്", "ml"), ["i", "school", "~"])
+        self.assertEqual(self.labels("నేను అమ్మని చూస్తున్నాను", "te"), ["i", "mother", "?"])  # "see" not taught: skipped
+        self.assertEqual(self.labels("thankyou water"), ["thank_you", "water"])  # the taught name wins over the dictionary
+
+    def test_isl_order_time_first_verbs_last(self):
+        parts = grammar.parse("Thursday I go to school", self.KNOWN)
+        self.assertEqual([p["label"] for p in grammar.sign_order(parts) if p["label"]], ["thursday", "i", "school", "go"])
+
+    def test_word_types_and_display(self):
+        self.assertEqual(grammar.word_type("good"), "adjective")
+        self.assertEqual(grammar.word_type("go"), "verb")
+        self.assertEqual(grammar.word_type("water"), "noun")
+        self.assertEqual(grammar.word_type("run", "verb"), "verb")
+        self.assertEqual(grammar.display("thank_you", "ta"), "நன்றி")
+        self.assertEqual(grammar.display("my_sign", "hi"), "my sign")  # not in the dictionary: the sign's name
+
+    def test_suggestions_in_five_languages(self):
+        expected = {"en": "I am good.", "ta": "நான் நன்றாக இருக்கிறேன்.", "hi": "मैं अच्छा हूँ।", "te": "నేను బాగున్నాను.", "ml": "എനിക്ക് സുഖമാണ്."}
+        for lang, sentence in expected.items():
+            self.assertEqual(grammar.suggest(["good"], lang)[0]["text"], sentence, lang)
+            self.assertEqual(grammar.suggest(["i", "good"], lang)[0]["text"], sentence, lang)
+        self.assertEqual([s["text"] for s in grammar.suggest(["bus"])], ["This is a bus.", "I want a bus.", "Where is the bus?"])
+        self.assertEqual(grammar.suggest(["i", "school", "go"], "ta")[0]["text"], "நான் பள்ளிக்கு போகிறேன்.")
+        self.assertEqual(grammar.suggest(["i", "school", "go"], "hi")[0]["text"], "मैं स्कूल जा रहा हूँ।")
+        self.assertEqual(grammar.suggest(["i", "mother", "help"], "te")[0]["text"], "నేను మా అమ్మకి సహాయం చేస్తున్నాను.")
+        self.assertEqual(grammar.suggest(["i", "house", "go"], "ml")[0]["text"], "ഞാൻ വീട്ടിലേക്ക് പോകുന്നു.")
+        self.assertEqual(grammar.suggest(["hello", "i", "good"])[0]["text"], "Hello, I am good.")
+        self.assertEqual(grammar.suggest(["thursday", "i", "school", "go"])[0]["text"], "On Thursday, I am going to school.")
+        self.assertEqual(grammar.suggest(["you", "go"])[1]["text"], "Are you going?")
+        self.assertEqual(grammar.suggest(["bus", "good"], "hi")[0]["text"], "बस अच्छी है।")  # feminine agreement
+        self.assertEqual(grammar.suggest(["cold"], "ta")[0]["text"], "எனக்கு குளிர்கிறது.")  # dative feeling
+        self.assertEqual(grammar.suggest([]), [])
+
+    def test_taught_word_type_drives_the_pattern(self):
+        self.assertEqual(grammar.suggest(["run"], "en", {"run": "verb"})[0]["text"], "I am running.")
+        self.assertEqual(grammar.suggest(["water"])[0]["text"], "This is water.")  # unknown type: noun
+        self.assertEqual(grammar.suggest(["i", "run"], "ta", {"run": "verb"})[0]["text"], "நான் run.")  # no translation: English word
 
 
 class Recognition(unittest.TestCase):
@@ -230,7 +311,7 @@ class FakeSupabase:
     def team_examples(self):
         return [{"id": rid, **{k: r[k] for k in ("label", "kind", "owner")}, "frames": np.asarray(r["frames"], dtype=np.float32),
                  "clip_path": f"{r['owner']}/{r['label']}/{rid}.webm" if r["clip"] else None,
-                 "aspect": (r["gate"] or {}).get("aspect")}
+                 "aspect": (r["gate"] or {}).get("aspect"), "pos": (r["gate"] or {}).get("pos")}
                 for rid, r in self.records.items()]
 
     def own_examples(self, user_id):
@@ -278,11 +359,13 @@ class CloudApi(unittest.TestCase):
         os.environ.pop("SUPABASE_URL", None)
         os.environ.pop("SUPABASE_PUBLISHABLE_KEY", None)
 
-    def add(self, token, label, offset, seed, confirm=False, kind=None):
+    def add(self, token, label, offset, seed, confirm=False, kind=None, pos=None):
         data = {"label": label, "frames": json.dumps(_person(motion=0.15 - offset, seed=seed)), "confirm": str(confirm).lower(),
                 "aspect": "1.3333"}
         if kind:
             data["kind"] = kind
+        if pos:
+            data["pos"] = pos
         return self.client.post("/api/examples", data=data, files={"clip": ("c.webm", b"\x1a\x45\xdf\xa3data", "video/webm")},
                                 headers={"Authorization": f"Bearer {token}"})
 
@@ -363,6 +446,43 @@ class CloudApi(unittest.TestCase):
     def test_bad_frames_are_refused(self):
         response = self.client.post("/api/recognize", json={"frames": [[0.0] * 5]}, headers={"Authorization": "Bearer tok-a"})
         self.assertEqual(response.status_code, 400)
+
+    def test_show_in_tamil_and_from_suggestion_labels(self):
+        for seed in range(3):
+            self.add("tok-a", "bus", 0.0, seed)
+        headers = {"Authorization": "Bearer tok-b"}
+        shown = self.client.post("/api/show", json={"text": "இது பஸ்", "lang": "ta"}, headers=headers).json()
+        self.assertEqual(shown["lang"], "ta")
+        self.assertEqual([(p["label"], p["filler"]) for p in shown["parts"]], [(None, True), ("bus", False)])
+        self.assertEqual(shown["parts"][1]["text"], "பஸ்")
+        self.assertTrue(shown["parts"][1]["url"])
+        # A suggestion plays its exact signs, in the order given; unknown signs have no url
+        shown = self.client.post("/api/show", json={"labels": ["i", "bus"], "lang": "hi"}, headers=headers).json()
+        self.assertEqual([(p["label"], p["text"], bool(p["url"])) for p in shown["parts"]],
+                         [("i" if "i" in self.index.MOTION_LABELS else None, "मैं", False), ("bus", "बस", True)])
+        self.assertEqual(self.client.post("/api/show", json={"text": "x", "lang": "xx"}, headers=headers).json()["lang"], "en")
+
+    def test_phrase_suggestions_and_taught_word_type(self):
+        headers = {"Authorization": "Bearer tok-a"}
+        self.assertEqual(self.client.post("/api/examples", data={"label": "run", "frames": json.dumps(_person()), "pos": "dance"},
+                                          headers=headers).status_code, 400)
+        for seed in range(3):
+            self.assertTrue(self.add("tok-a", "run", 0.0, seed, pos="verb").json()["saved"])
+        record = next(iter(self.fake.records.values()))
+        self.assertEqual(record["gate"]["pos"], "verb")
+        vocabulary = self.client.get("/api/vocabulary", headers=headers).json()["signs"]
+        run = next(s for s in vocabulary if s["label"] == "run")
+        self.assertEqual((run["pos"], run["type"], run["in_dictionary"]), ("verb", "verb", False))
+        self.assertEqual(next(s for s in vocabulary if s["label"] == "good")["type"], "adjective")
+        phrase = self.client.post("/api/phrase", json={"labels": ["i", "run"], "lang": "en"}, headers=headers).json()
+        self.assertEqual(phrase["suggestions"][0]["text"], "I am running.")
+        self.assertEqual(phrase["words"]["run"], {"text": "run", "en": "run", "type": "verb"})
+        phrase = self.client.post("/api/phrase", json={"labels": ["good"], "lang": "ta"}, headers=headers).json()
+        self.assertEqual(phrase["words"]["good"]["text"], "நல்ல")
+        self.assertEqual(phrase["suggestions"][0]["text"], "நான் நன்றாக இருக்கிறேன்.")
+        self.assertEqual(phrase["suggestions"][0]["labels"], ["good"])
+        self.assertEqual(self.client.post("/api/phrase", json={"labels": [], "lang": "ta"}, headers=headers).json()["suggestions"], [])
+        self.assertEqual(self.client.post("/api/phrase", json={"labels": ["good"]}).status_code, 401)
 
 
 class SupabaseClient(unittest.TestCase):

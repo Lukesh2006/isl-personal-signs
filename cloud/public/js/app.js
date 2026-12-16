@@ -20,10 +20,138 @@ let lastCapture = null;    // the last Recognize clip, for Yes / "Which sign was
 let live = false;          // continuous recognition running
 let vocab = [];            // the team's sign names, for "Show a sign"
 const clipLinks = new Map(); // label -> {url, until}
+let lexicon = { languages: {}, words: {} };  // /lexicon.json: every sign's word in each language
+let lang = "en";           // en, ta, hi, te, ml (saved in localStorage)
+let lastResult = null;     // the last Recognize-once result, re-rendered when the language changes
 
 const readable = (key) => (key || "").replaceAll("_", " ").toUpperCase();
 const keyOf = (name) => name.trim().replace(/\s+/g, " ").toLowerCase().replaceAll(" ", "_");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Languages ---------------------------------------------------------------------------------------
+
+const LANGUAGES = { en: { name: "English", speech: "en-IN" }, ta: { name: "தமிழ்", speech: "ta-IN" }, hi: { name: "हिन्दी", speech: "hi-IN" },
+                    te: { name: "తెలుగు", speech: "te-IN" }, ml: { name: "മലയാളം", speech: "ml-IN" } };
+
+/** The word for a sign in the chosen language; the sign's own name when the dictionary lacks it. */
+function wordIn(label, code = lang) {
+  const entry = lexicon.words[label];
+  if (entry && entry[code] && code !== "en") return entry[code];
+  return readable(label);
+}
+
+/** A chip / caption: the word in the chosen language, with the English name underneath when they differ. */
+function fillWord(element, label) {
+  element.replaceChildren();
+  const main = document.createElement("span"); main.className = "w"; main.textContent = wordIn(label);
+  element.append(main);
+  if (lang !== "en" && lexicon.words[label] && lexicon.words[label][lang]) {
+    const sub = document.createElement("small"); sub.className = "w-en"; sub.textContent = readable(label);
+    element.append(sub);
+  }
+}
+
+function setLang(code) {
+  lang = LANGUAGES[code] ? code : "en";
+  try { localStorage.setItem("ps-lang", lang); } catch (_) { /* private mode */ }
+  $("langPick").value = lang;
+  document.documentElement.lang = lang;
+  $("showText").placeholder = { en: "e.g. hello thank you", ta: "எ.கா. வணக்கம் நன்றி", hi: "जैसे नमस्ते धन्यवाद", te: "ఉదా. నమస్కారం ధన్యవాదాలు", ml: "ഉദാ. നമസ്കാരം നന്ദി" }[lang];
+  $("micButton").title = `Speak in ${LANGUAGES[lang].name}`;
+  renderVocab();
+  renderSigns();
+  if (lastResult) showResult(lastResult);
+  for (const chip of $("sentence").querySelectorAll(".word.ok[data-label]")) fillWord(chip, chip.dataset.label);
+  refreshLiveSuggestions();
+}
+
+async function loadLexicon() {
+  try {
+    const response = await fetch("/lexicon.json");
+    if (response.ok) lexicon = await response.json();
+  } catch (_) { /* English only until it loads */ }
+  setLang(lang);
+}
+
+// Speech: the browser's voices and speech recognition in the chosen language ------------------
+
+let voiceWarned = "";
+function voiceFor(code) {
+  const voices = speechSynthesis.getVoices();
+  return voices.find((v) => v.lang.toLowerCase().startsWith(code)) || null;
+}
+
+/** Speak text in the chosen language; falls back to the English text when the device has no such voice. */
+function say(text, english = text) {
+  if (!("speechSynthesis" in window)) return;
+  const voice = voiceFor(lang);
+  const spoken = voice || lang === "en" ? text : english;
+  const utterance = new SpeechSynthesisUtterance(spoken);
+  utterance.lang = voice ? voice.lang : LANGUAGES[lang].speech;
+  if (voice) utterance.voice = voice;
+  else if (lang !== "en" && voiceWarned !== lang) { voiceWarned = lang; toast(`No ${LANGUAGES[lang].name} voice on this device: speaking English instead.`); }
+  speechSynthesis.cancel();
+  speechSynthesis.speak(utterance);
+}
+
+let listening = false;
+function listen() {
+  if (listening) return;
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) { message("showMessage", "Voice input needs Chrome or Edge.", "warn"); return; }
+  const recognizer = new Recognition();
+  recognizer.lang = LANGUAGES[lang].speech;
+  recognizer.interimResults = false;
+  recognizer.maxAlternatives = 1;
+  listening = true;
+  $("micButton").classList.add("active");
+  message("showMessage", `Listening (${LANGUAGES[lang].name})… say the words.`, "ok");
+  recognizer.onresult = (event) => {
+    const heard = Array.from(event.results).map((r) => r[0].transcript).join(" ").trim();
+    $("showText").value = heard;
+    message("showMessage", "");
+    renderVocab();
+    showSentence();
+  };
+  recognizer.onerror = (event) => {
+    const why = { "not-allowed": "Microphone access was blocked.", "no-speech": "Nothing was heard.", network: "Speech recognition needs an internet connection.",
+                  "language-not-supported": `${LANGUAGES[lang].name} speech recognition is not available in this browser.` }[event.error] || `Voice input failed (${event.error}).`;
+    message("showMessage", why, "warn");
+  };
+  recognizer.onend = () => { listening = false; $("micButton").classList.remove("active"); };
+  try { recognizer.start(); } catch (error) { listening = false; $("micButton").classList.remove("active"); message("showMessage", error.message); }
+}
+
+// Sentence suggestions ("Did you mean…") ------------------------------------------------------
+
+let suggestRun = 0;
+async function renderSuggestions(labels, boxId, chipsId) {
+  const run = ++suggestRun;
+  const box = $(boxId);
+  if (!labels.length) { box.hidden = true; return; }
+  try {
+    const data = await api("/api/phrase", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ labels, lang }) });
+    if (run !== suggestRun) return;
+    const chips = $(chipsId);
+    chips.replaceChildren();
+    for (const suggestion of data.suggestions || []) {
+      const chip = document.createElement("button");
+      chip.type = "button"; chip.className = "chip suggestion";
+      const main = document.createElement("span"); main.textContent = suggestion.text;
+      chip.append(main);
+      if (lang !== "en") { const sub = document.createElement("small"); sub.textContent = suggestion.en; chip.append(sub); }
+      chip.onclick = () => { say(suggestion.text, suggestion.en); for (const label of suggestion.labels) playInPip(label); };
+      chips.append(chip);
+    }
+    box.hidden = chips.children.length === 0;
+  } catch (_) { box.hidden = true; }
+}
+
+function refreshLiveSuggestions() {
+  if ($("livePanel").hidden) return;
+  const labels = Array.from($("sentence").querySelectorAll(".word.ok[data-label]")).map((chip) => chip.dataset.label).slice(-4);
+  renderSuggestions(labels, "liveSuggestBox", "liveSuggestChips");
+}
 
 function toast(text) {
   const element = document.createElement("div");
@@ -194,7 +322,7 @@ async function ensureTracking() {
 
 // Teaching -------------------------------------------------------------------------------
 
-async function sendExample(name, captured, confirm, chosenKind) {
+async function sendExample(name, captured, confirm, chosenKind, pos = "") {
   const frames = captured.frames || await analyze(captured, [...Array(TEACH_FRAMES).keys()], "Checking");
   const form = new FormData();
   form.append("label", name);
@@ -202,8 +330,14 @@ async function sendExample(name, captured, confirm, chosenKind) {
   form.append("confirm", confirm ? "true" : "false");
   if (captured.aspect) form.append("aspect", String(captured.aspect));
   if (chosenKind) form.append("kind", chosenKind);
+  if (pos) form.append("pos", pos);
   if (captured.clip) form.append("clip", captured.clip, "clip." + (captured.clip.type.includes("mp4") ? "mp4" : "webm"));
   return api("/api/examples", { method: "POST", body: form });
+}
+
+/** The word type chosen in the Teach form (empty = Auto / in the dictionary). */
+function chosenPos() {
+  return $("posPick").disabled ? "" : $("posPick").value;
 }
 
 function teachResult(result, captured, name) {
@@ -236,7 +370,7 @@ async function recordExample() {
   try {
     await ensureTracking();
     captured = await capture();
-    const result = await sendExample(name, captured, false, mySigns[keyOf(name)] ? null : kind);
+    const result = await sendExample(name, captured, false, mySigns[keyOf(name)] ? null : kind, chosenPos());
     teachResult(result, captured, name);
     await loadMine();
   } catch (error) {
@@ -255,7 +389,7 @@ async function confirmPending(save) {
   if (!save) { release(pending.captured); message("teachMessage", "Discarded. Nothing was saved.", "warn"); return; }
   busy = true; updateButtons();
   try {
-    teachResult(await sendExample(pending.name, pending.captured, true, null), pending.captured, pending.name);
+    teachResult(await sendExample(pending.name, pending.captured, true, null, chosenPos()), pending.captured, pending.name);
     await loadMine();
   } catch (error) {
     message("teachMessage", error.message);
@@ -267,27 +401,29 @@ async function confirmPending(save) {
 // Recognizing ------------------------------------------------------------------------------
 
 function showResult(result) {
+  lastResult = result;
   const box = $("result");
   box.className = "result";
   const verdicts = {
     accepted: ["ok", "✅ Recognized"], confirm: ["ask", "🤔 Not sure"], rejected: ["bad", "❌ Not recognized"],
   };
   const [tone, text] = verdicts[result.decision] || verdicts.rejected;
-  const shown = result.decision === "rejected" ? "?" : readable(result.suggestion);
+  const shown = result.decision === "rejected" ? "?" : wordIn(result.suggestion);
   box.innerHTML = "";
   const verdict = document.createElement("span"); verdict.className = "verdict " + tone; verdict.textContent = text;
   const label = document.createElement("div"); label.className = "label"; label.textContent = shown;
   if (tone === "ok") label.classList.add("gradient-text");
   const meta = document.createElement("div"); meta.className = "meta";
+  const english = result.decision !== "rejected" && lang !== "en" && shown !== readable(result.suggestion) ? `${readable(result.suggestion)} · ` : "";
   meta.textContent = result.decision === "rejected" ? result.reason
-    : `${result.kind === "custom_gesture" ? "Custom gesture" : "ISL sign"} · taught by ${result.taught_by} ${result.taught_by === 1 ? "person" : "people"}`;
+    : `${english}${result.kind === "custom_gesture" ? "Custom gesture" : "ISL sign"} · taught by ${result.taught_by} ${result.taught_by === 1 ? "person" : "people"}`;
   const meter = document.createElement("div"); meter.className = "meter";
   const fill = document.createElement("i"); fill.style.width = "0"; meter.append(fill);
   const ranking = document.createElement("ul"); ranking.className = "ranking";
   for (const item of result.ranking || []) {
     const li = document.createElement("li");
     li.innerHTML = "<span></span><span></span>";
-    li.firstChild.textContent = readable(item.label);
+    li.firstChild.textContent = wordIn(item.label) + (lang !== "en" && wordIn(item.label) !== readable(item.label) ? ` (${readable(item.label)})` : "");
     li.lastChild.textContent = "distance " + item.distance.toFixed(3);
     if (item.label !== result.suggestion) {
       const pick = document.createElement("button");
@@ -299,6 +435,9 @@ function showResult(result) {
   }
   box.append(verdict, label, meta, meter, ranking);
   requestAnimationFrame(() => { fill.style.width = Math.round(result.confidence * 100) + "%"; });
+  // The sign is shown above as it was recognized; sentences it may be part of are only a suggestion.
+  renderSuggestions(result.decision === "rejected" ? [] : [result.suggestion], "suggestBox", "suggestChips");
+  if (result.decision === "accepted" && speakWords) say(wordIn(result.suggestion), readable(result.suggestion));
 }
 
 async function recognizeSign() {
@@ -384,10 +523,8 @@ function addChip(seq) {
 }
 
 function speak(word) {
-  if (!speakWords || !("speechSynthesis" in window)) return;
-  const utterance = new SpeechSynthesisUtterance(word.toLowerCase());
-  utterance.lang = "en-IN";
-  speechSynthesis.speak(utterance);
+  if (!speakWords) return;
+  say(wordIn(word), readable(word));
 }
 
 /** A playable link for a sign's clip (the person's own if they have one), cached while it is valid. */
@@ -411,7 +548,7 @@ async function playInPip(label) {
   try {
     while (pipQueue.length) {
       const next = pipQueue.shift();
-      $("pipLabel").textContent = readable(next);
+      $("pipLabel").textContent = wordIn(next);
       const motion = await motionFor(next);
       if (motion) {
         if (!pipAvatarView) { try { pipAvatarView = new SigningAvatar($("pipAvatar"), { small: true }); } catch (_) { pipAvatarView = null; } }
@@ -437,17 +574,19 @@ async function playInPip(label) {
 
 function settleChip(chip, result, segment) {
   chip.classList.remove("pending");
-  const word = readable(result.suggestion);
+  const word = result.suggestion;
   if (result.decision === "accepted") {
     chip.className = "word ok";
-    chip.textContent = word;
-    chip.title = `distance ${result.ranking[0].distance.toFixed(2)}`;
+    chip.dataset.label = word;
+    fillWord(chip, word);
+    chip.title = `${readable(word)} · distance ${result.ranking[0].distance.toFixed(2)}`;
     speak(word);
     if (showSigns) playInPip(result.suggestion);
+    refreshLiveSuggestions();
   } else if (result.decision === "confirm") {
     chip.className = "word ask";
     chip.textContent = "";
-    const text = document.createElement("span"); text.textContent = word + "?";
+    const text = document.createElement("span"); text.textContent = wordIn(word) + "?";
     const yes = document.createElement("button"); yes.type = "button"; yes.textContent = "✓"; yes.title = "Yes, teach it this";
     const no = document.createElement("button"); no.type = "button"; no.textContent = "✕"; no.title = "No";
     yes.onclick = async () => {
@@ -455,8 +594,8 @@ function settleChip(chip, result, segment) {
       try {
         const saved = await sendExample(result.suggestion.replaceAll("_", " "), { frames: segment.frames, aspect: segment.aspect }, true,
                                         mySigns[result.suggestion] ? null : "isl_variant");
-        if (saved.saved) { chip.className = "word ok"; chip.textContent = word; toast("🧠 Learned " + word); speak(word); loadMine().catch(() => {}); }
-        else { chip.className = "word bad"; chip.textContent = word + " ✕"; toast("That take couldn't be used: " + (saved.reasons[0] || "")); }
+        if (saved.saved) { chip.className = "word ok"; chip.dataset.label = word; fillWord(chip, word); toast("🧠 Learned " + readable(word)); speak(word); refreshLiveSuggestions(); loadMine().catch(() => {}); }
+        else { chip.className = "word bad"; chip.textContent = wordIn(word) + " ✕"; toast("That take couldn't be used: " + (saved.reasons[0] || "")); }
       } catch (error) { toast(error.message); yes.disabled = no.disabled = false; }
     };
     no.onclick = () => {
@@ -466,13 +605,13 @@ function settleChip(chip, result, segment) {
       const ask = document.createElement("span"); ask.textContent = "was it";
       chip.append(ask);
       for (const item of others) {
-        const pick = document.createElement("button"); pick.type = "button"; pick.className = "alt"; pick.textContent = readable(item.label);
+        const pick = document.createElement("button"); pick.type = "button"; pick.className = "alt"; pick.textContent = wordIn(item.label);
         pick.onclick = async () => {
           chip.querySelectorAll("button").forEach((b) => { b.disabled = true; });
           try {
             const saved = await sendExample(item.label.replaceAll("_", " "), { frames: segment.frames, aspect: segment.aspect }, true, mySigns[item.label] ? null : "isl_variant");
-            if (saved.saved) { chip.className = "word ok"; chip.textContent = readable(item.label); toast("🧠 Learned " + readable(item.label)); loadMine().catch(() => {}); }
-            else { chip.className = "word bad"; chip.textContent = readable(item.label) + " ✕"; }
+            if (saved.saved) { chip.className = "word ok"; chip.dataset.label = item.label; fillWord(chip, item.label); toast("🧠 Learned " + readable(item.label)); refreshLiveSuggestions(); loadMine().catch(() => {}); }
+            else { chip.className = "word bad"; chip.textContent = wordIn(item.label) + " ✕"; }
           } catch (error) { toast(error.message); chip.remove(); }
         };
         chip.append(pick);
@@ -599,13 +738,15 @@ function renderVocab() {
   const chips = $("vocabChips");
   chips.replaceChildren();
   const typed = ($("showText").value.split(/\s+/).pop() || "").toLowerCase();
-  const matching = vocab.filter((s) => (s.has_clip || s.has_motion) && (!typed || s.label.replaceAll("_", " ").startsWith(typed)));
+  const matches = (sign) => !typed || sign.label.replaceAll("_", " ").startsWith(typed) || wordIn(sign.label).toLowerCase().startsWith(typed);
+  const matching = vocab.filter((s) => (s.has_clip || s.has_motion) && matches(s));
   const shown = typed ? matching : matching.slice(0, 40);
   for (const sign of shown) {
     const chip = document.createElement("button");
-    chip.type = "button"; chip.className = "chip"; chip.textContent = readable(sign.label);
+    chip.type = "button"; chip.className = "chip";
+    fillWord(chip, sign.label);
     chip.title = sign.ready ? "Taught by the team" : "Not enough clips to recognize yet, but it can be shown";
-    chip.onclick = () => { const box = $("showText"); box.value = (box.value.trim() + " " + sign.label.replaceAll("_", " ")).trim(); box.focus(); };
+    chip.onclick = () => { const box = $("showText"); box.value = (box.value.trim() + " " + wordIn(sign.label).toLowerCase()).trim(); box.focus(); renderVocab(); };
     chips.append(chip);
   }
   if (!typed && matching.length > shown.length) {
@@ -630,15 +771,16 @@ function captionWords(parts, activeIndex) {
   strip.replaceChildren();
   parts.forEach((part, index) => {
     const span = document.createElement("span");
-    span.textContent = part.label ? readable(part.label) : part.word;
+    span.textContent = part.label ? wordIn(part.label) : (part.text || part.word);
     span.className = part.url ? (index === activeIndex ? "now" : "") : (part.filler ? "filler" : "missing");
     strip.append(span);
   });
 }
 
-async function showSentence() {
+/** Play typed/spoken words (any language) or, from a suggestion, an exact list of signs. */
+async function showSentence(labels = null) {
   const text = $("showText").value.trim();
-  if (!text) { message("showMessage", "Type a word or pick one below.", "warn"); return; }
+  if (!text && !labels) { message("showMessage", "Type a word, pick one below, or tap 🎤 and say it.", "warn"); return; }
   const run = ++playRun;
   playing = true;
   $("showPlay").disabled = true;
@@ -647,21 +789,18 @@ async function showSentence() {
   const figure = stageAvatar();
   showAvatar(!!figure);
   try {
-    const data = await api("/api/show", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    const data = await api("/api/show", { method: "POST", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify(labels ? { labels, lang } : { text, lang }) });
     const parts = data.parts || [];
     const index = await motionIndex();
     for (const part of parts) part.motion = part.motion || !!(part.label && index.signs && index.signs[part.label]);
     for (const part of parts) if (part.motion && !part.url) part.url = "motion";  // playable even without a clip
     const missing = parts.filter((p) => !p.url && !p.filler).map((p) => p.word);
-    const fillers = parts.filter((p) => p.filler).map((p) => p.word);
     if (!parts.some((p) => p.url)) {
-      message("showMessage", missing.length ? `No sign taught yet for: ${missing.join(", ")}. Teach it, or pick a word from the list.` : "Nothing to show.", "warn");
+      message("showMessage", missing.length ? `No sign taught yet for: ${missing.join(", ")}. Teach it, or pick a word from the list.` : "Nothing to sign in that: those words are left out in ISL.", "warn");
       return;
     }
-    const notes = [];
-    if (missing.length) notes.push(`No sign yet for: ${missing.join(", ")} (skipped).`);
-    if (fillers.length) notes.push(`"${fillers.join('", "')}" ${fillers.length === 1 ? "is" : "are"} not signed in ISL.`);
-    if (notes.length) message("showMessage", notes.join(" "), "warn");
+    if (missing.length) message("showMessage", `Skipped (no sign taught yet): ${missing.join(", ")}.`, "warn");
     const player = $("player");
     const slow = $("slowMotion").getAttribute("aria-pressed") === "true";
     player.playbackRate = slow ? 0.5 : 1;
@@ -719,7 +858,7 @@ function renderSigns() {
     const summary = document.createElement("summary");
     const initial = document.createElement("span"); initial.className = "initial"; initial.textContent = readable(key)[0] || "?";
     const name = document.createElement("span"); name.className = "name";
-    const title = document.createElement("strong"); title.textContent = readable(key);
+    const title = document.createElement("strong"); title.textContent = wordIn(key) + (lang !== "en" && wordIn(key) !== readable(key) ? ` · ${readable(key)}` : "");
     const sub = document.createElement("span");
     sub.textContent = `${sign.samples.length} clip${sign.samples.length === 1 ? "" : "s"} · ${sign.kind === "custom_gesture" ? "custom gesture" : "ISL sign"}`;
     name.append(title, sub);
@@ -778,6 +917,13 @@ function renderStep() {
   const locked = !!sign;
   if (locked) setKind(sign.kind);
   $("kindIsl").disabled = locked; $("kindCustom").disabled = locked;
+  // Words in the built-in dictionary already have a word type (and translations).
+  const entry = name ? lexicon.words[keyOf(name)] : null;
+  const teamSign = name ? vocab.find((s) => s.label === keyOf(name)) : null;
+  if (entry) { $("posPick").value = entry.type === "colour" ? "adjective" : entry.type; $("posPick").disabled = true; }
+  else { $("posPick").disabled = false; if (teamSign && teamSign.pos && !$("posPick").value) $("posPick").value = teamSign.pos; }
+  $("posHint").textContent = entry ? `In the dictionary: ${entry.type}${lang !== "en" && entry[lang] ? ` · ${entry[lang]}` : ""}.`
+    : "Used by the sentence suggestions. Words in the built-in dictionary are typed automatically.";
 }
 
 function setKind(next) {
@@ -835,6 +981,10 @@ async function start() {
   $("greeting").querySelector("span").textContent = name.split(" ")[0];
   $("loading").hidden = true;
 
+  try { lang = localStorage.getItem("ps-lang") || "en"; } catch (_) { lang = "en"; }
+  loadLexicon();
+  if (window.SpeechRecognition || window.webkitSpeechRecognition) $("micButton").hidden = false;
+  if ("speechSynthesis" in window) speechSynthesis.getVoices();  // warm the voice list
   config().then((c) => { minExamples = c.min_examples_per_sign || 3; renderStep(); }).catch(() => {});
   loadMine().catch((error) => message("teachMessage", error.message, "warn"));
   loadVocab();
@@ -843,16 +993,18 @@ async function start() {
 }
 
 $("logout").onclick = () => { logout(); location.replace("/login"); };
+$("langPick").onchange = () => setLang($("langPick").value);
+$("micButton").onclick = listen;
 $("startCamera").onclick = startCamera;
 $("flipCamera").onclick = () => { facingMode = facingMode === "user" ? "environment" : "user"; startCamera(); };
 $("modeTeach").onclick = () => setMode("teach");
 $("modeRecognize").onclick = () => setMode("recognize");
 $("modeShow").onclick = () => setMode("show");
 $("liveToggle").onclick = () => (live ? stopLive() : startLive());
-$("clearSentence").onclick = () => { $("sentence").replaceChildren(); $("sentenceEmpty").hidden = false; };
-$("speakToggle").onclick = () => { speakWords = !speakWords; $("speakToggle").setAttribute("aria-pressed", String(speakWords)); if (speakWords) speak("ready"); };
+$("clearSentence").onclick = () => { $("sentence").replaceChildren(); $("sentenceEmpty").hidden = false; $("liveSuggestBox").hidden = true; };
+$("speakToggle").onclick = () => { speakWords = !speakWords; $("speakToggle").setAttribute("aria-pressed", String(speakWords)); if (speakWords) say({ en: "ready", ta: "தயார்", hi: "तैयार", te: "సిద్ధం", ml: "തയ്യാർ" }[lang], "ready"); };
 $("showToggle").onclick = () => { showSigns = !showSigns; $("showToggle").setAttribute("aria-pressed", String(showSigns)); };
-$("showPlay").onclick = showSentence;
+$("showPlay").onclick = () => showSentence();
 $("showText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); showSentence(); } });
 $("showText").addEventListener("input", renderVocab);
 $("slowMotion").onclick = () => { const on = $("slowMotion").getAttribute("aria-pressed") !== "true"; $("slowMotion").setAttribute("aria-pressed", String(on)); $("player").playbackRate = on ? 0.5 : 1; };
