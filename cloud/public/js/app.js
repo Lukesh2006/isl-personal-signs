@@ -1,6 +1,7 @@
 import { api, refresh, current, logout, config } from "/js/session.js";
 import { loadDetectors, frameFeatures, packFrames, evenIndices } from "/js/features.js";
 import { Segmenter, resample } from "/js/live.js";
+import { SigningAvatar, motionIndex, loadMotion } from "/js/avatar.js";
 
 const $ = (id) => document.getElementById(id);
 const RECORD_MS = 2500;
@@ -410,17 +411,27 @@ async function playInPip(label) {
   try {
     while (pipQueue.length) {
       const next = pipQueue.shift();
+      $("pipLabel").textContent = readable(next);
+      const motion = await motionFor(next);
+      if (motion) {
+        if (!pipAvatarView) { try { pipAvatarView = new SigningAvatar($("pipAvatar"), { small: true }); } catch (_) { pipAvatarView = null; } }
+        if (pipAvatarView) {
+          pip.hidden = true; $("pipAvatar").hidden = false; pipAvatarView.resize();
+          await pipAvatarView.play(motion);
+          continue;
+        }
+      }
       const url = await clipLink(next).catch(() => null);
       if (!url) continue;
+      $("pipAvatar").hidden = true;
       pip.hidden = false;
-      $("pipLabel").textContent = readable(next);
       pip.src = url;
       await pip.play().catch(() => {});
       await new Promise((resolve) => { pip.onended = resolve; pip.onerror = resolve; setTimeout(resolve, 6000); });
     }
   } finally {
     pipPlaying = false;
-    setTimeout(() => { if (!pipPlaying) pip.hidden = true; }, 1500);
+    setTimeout(() => { if (!pipPlaying) { pip.hidden = true; $("pipAvatar").hidden = true; } }, 1500);
   }
 }
 
@@ -562,12 +573,33 @@ function stopLive() {
 
 let playing = false;
 let playRun = 0;
+let avatar = null;       // the big signing figure (Show mode)
+let pipAvatarView = null; // the small one in the camera corner (Live mode)
+
+function stageAvatar() {
+  if (!avatar) {
+    try { avatar = new SigningAvatar($("avatarStage")); } catch (error) { console.warn("3D avatar unavailable", error); avatar = null; }
+  }
+  return avatar;
+}
+
+async function motionFor(label) {
+  const index = await motionIndex();
+  if (!index.signs || !index.signs[label]) return null;
+  return loadMotion(label).catch(() => null);
+}
+
+function showAvatar(on) {
+  $("avatarStage").hidden = !on;
+  $("player").hidden = on;
+  if (on && avatar) avatar.resize();
+}
 
 function renderVocab() {
   const chips = $("vocabChips");
   chips.replaceChildren();
   const typed = ($("showText").value.split(/\s+/).pop() || "").toLowerCase();
-  const matching = vocab.filter((s) => s.has_clip && (!typed || s.label.replaceAll("_", " ").startsWith(typed)));
+  const matching = vocab.filter((s) => (s.has_clip || s.has_motion) && (!typed || s.label.replaceAll("_", " ").startsWith(typed)));
   const shown = typed ? matching : matching.slice(0, 40);
   for (const sign of shown) {
     const chip = document.createElement("button");
@@ -580,12 +612,14 @@ function renderVocab() {
     const more = document.createElement("span"); more.className = "chip-more"; more.textContent = `+${matching.length - shown.length} more: start typing to filter`;
     chips.append(more);
   }
-  $("vocabEmpty").hidden = vocab.some((s) => s.has_clip);
+  $("vocabEmpty").hidden = vocab.some((s) => s.has_clip || s.has_motion);
 }
 
 async function loadVocab() {
   try {
-    vocab = (await api("/api/vocabulary")).signs || [];
+    const [data, index] = await Promise.all([api("/api/vocabulary"), motionIndex()]);
+    vocab = data.signs || [];
+    for (const sign of vocab) sign.has_motion = !!(index.signs && index.signs[sign.label]);
     renderVocab();
     $("teamSignNames").replaceChildren(...vocab.map((s) => { const o = document.createElement("option"); o.value = s.label.replaceAll("_", " "); return o; }));
   } catch (_) { /* shown on next try */ }
@@ -609,10 +643,15 @@ async function showSentence() {
   playing = true;
   $("showPlay").disabled = true;
   message("showMessage", "");
-  $("player").hidden = false; $("placeholder").hidden = true; $("video").hidden = true; $("guide").hidden = true;
+  $("placeholder").hidden = true; $("video").hidden = true; $("guide").hidden = true;
+  const figure = stageAvatar();
+  showAvatar(!!figure);
   try {
     const data = await api("/api/show", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
     const parts = data.parts || [];
+    const index = await motionIndex();
+    for (const part of parts) part.motion = part.motion || !!(part.label && index.signs && index.signs[part.label]);
+    for (const part of parts) if (part.motion && !part.url) part.url = "motion";  // playable even without a clip
     const missing = parts.filter((p) => !p.url && !p.filler).map((p) => p.word);
     const fillers = parts.filter((p) => p.filler).map((p) => p.word);
     if (!parts.some((p) => p.url)) {
@@ -624,17 +663,27 @@ async function showSentence() {
     if (fillers.length) notes.push(`"${fillers.join('", "')}" ${fillers.length === 1 ? "is" : "are"} not signed in ISL.`);
     if (notes.length) message("showMessage", notes.join(" "), "warn");
     const player = $("player");
-    player.playbackRate = $("slowMotion").getAttribute("aria-pressed") === "true" ? 0.5 : 1;
+    const slow = $("slowMotion").getAttribute("aria-pressed") === "true";
+    player.playbackRate = slow ? 0.5 : 1;
     for (let index = 0; index < parts.length && run === playRun; index++) {
       captionWords(parts, index);
       const part = parts[index];
       if (!part.url) { await sleep(700); continue; }
-      player.src = part.url;
-      await player.play().catch(() => {});
-      await new Promise((resolve) => { player.onended = resolve; player.onerror = resolve; setTimeout(resolve, 8000); });
-      if (run === playRun) await sleep(250);
+      const motion = figure && part.motion ? await motionFor(part.label) : null;
+      if (run !== playRun) break;
+      if (motion) {
+        showAvatar(true);
+        await figure.play(motion, { rate: slow ? 0.5 : 1 });
+      } else if (part.url !== "motion") {
+        if (figure) figure.stop();
+        showAvatar(false);
+        player.src = part.url;
+        await player.play().catch(() => {});
+        await new Promise((resolve) => { player.onended = resolve; player.onerror = resolve; setTimeout(resolve, 8000); });
+      }
+      if (run === playRun) await sleep(200);
     }
-    if (run === playRun) captionWords(parts, -1);
+    if (run === playRun) { captionWords(parts, -1); if (figure) { showAvatar(true); figure.rest(); } }
   } catch (error) {
     message("showMessage", error.message);
   } finally {
@@ -645,6 +694,8 @@ async function showSentence() {
 function leaveShowMode() {
   playRun++;
   $("player").pause();
+  if (avatar) avatar.stop();
+  $("avatarStage").hidden = true;
   $("captions").replaceChildren();
   $("player").hidden = true;
   $("video").hidden = false;
@@ -766,7 +817,7 @@ function setMode(mode) {
     $("mode" + m[0].toUpperCase() + m.slice(1)).setAttribute("aria-selected", String(mode === m));
     $(m + "Panel").hidden = mode !== m;
   }
-  if (mode === "show") { loadVocab(); $("player").hidden = false; $("video").hidden = true; $("placeholder").hidden = true; $("guide").hidden = true; $("showText").focus(); }
+  if (mode === "show") { loadVocab(); $("video").hidden = true; $("placeholder").hidden = true; $("guide").hidden = true; showAvatar(!!stageAvatar()); $("showText").focus(); }
   $("hint").textContent = mode === "show" ? "Type words or tap them below, then press Show. The sign is played the way it was taught."
     : "Stand back so your head, shoulders and both hands are inside the outline. Each recording lasts 2.5 seconds.";
 }
@@ -805,7 +856,7 @@ $("showPlay").onclick = showSentence;
 $("showText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); showSentence(); } });
 $("showText").addEventListener("input", renderVocab);
 $("slowMotion").onclick = () => { const on = $("slowMotion").getAttribute("aria-pressed") !== "true"; $("slowMotion").setAttribute("aria-pressed", String(on)); $("player").playbackRate = on ? 0.5 : 1; };
-$("showClear").onclick = () => { $("showText").value = ""; playRun++; $("player").pause(); $("captions").replaceChildren(); message("showMessage", ""); $("showPlay").disabled = false; };
+$("showClear").onclick = () => { $("showText").value = ""; playRun++; $("player").pause(); if (avatar) avatar.rest(); $("captions").replaceChildren(); message("showMessage", ""); $("showPlay").disabled = false; };
 $("kindIsl").onclick = () => setKind("isl_variant");
 $("kindCustom").onclick = () => setKind("custom_gesture");
 $("signName").addEventListener("input", renderStep);

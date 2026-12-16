@@ -121,6 +121,23 @@ Signs pool by name: if someone taught `thankyou` before the reference set's
 `thank_you` arrived, merge them with
 `python cloud/rename_sign.py thankyou "thank you"`.
 
+## The signing avatar
+
+"Show a sign" plays a 3D figure rather than a recording whenever a motion file
+exists for the sign. The motions are real recorded movements: the mini-project's
+`src/isl_avatar/retarget.py` turned the MediaPipe landmarks of every INCLUDE
+video into avatar joint positions (shoulders, elbows, wrists and 21 joints per
+hand, 25 fps), and `models/isl_avatar_motion_v3/selector.json` names the most
+typical take per sign. `cloud/export_motions.py` copies those into
+`cloud/public/motions/<sign>.json` (99 signs, ~45 KB each) and lists them in
+`cloud/api/_motion_labels.py`, so the server can sign back those words even
+before anyone on the team has taught them. `cloud/public/js/avatar.js` draws
+the figure with three.js. Signs without a motion fall back to the recording.
+
+```bash
+python cloud/export_motions.py --project /path/to/mini_project   # after re-running the retargeting
+```
+
 ## Free-plan limits
 
 | Limit | Enough for |

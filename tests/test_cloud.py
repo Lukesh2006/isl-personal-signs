@@ -347,11 +347,15 @@ class CloudApi(unittest.TestCase):
             self.add("tok-a", "Hello", 0.0, seed)
             self.add("tok-a", "Thank you", 0.4, seed + 10)
         vocabulary = self.client.get("/api/vocabulary", headers={"Authorization": "Bearer tok-b"}).json()["signs"]
-        self.assertEqual([s["label"] for s in vocabulary], ["hello", "thank_you"])
+        taught = [s for s in vocabulary if s["examples"]]
+        self.assertEqual([s["label"] for s in taught], ["hello", "thank_you"])
         self.assertNotIn("owner", vocabulary[0])
+        # signs that only have an avatar motion are listed too, so they can be signed back
+        self.assertTrue(all(s["has_motion"] for s in vocabulary if not s["examples"]))
         shown = self.client.post("/api/show", json={"text": "thank you hello water"},
                                  headers={"Authorization": "Bearer tok-b"}).json()["parts"]
         self.assertEqual([p["label"] for p in shown], ["thank_you", "hello", None])
+        self.assertEqual([p["motion"] for p in shown], ["thank_you" in self.index.MOTION_LABELS, "hello" in self.index.MOTION_LABELS, False])
         self.assertTrue(shown[0]["url"].startswith("https://abc.supabase.co/storage/v1/object/sign/sign-clips/useraaaaaaaaaaa/thank_you/"))
         self.assertFalse(shown[0]["own"])
         self.assertIsNone(shown[2]["url"])

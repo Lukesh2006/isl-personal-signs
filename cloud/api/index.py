@@ -28,6 +28,11 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 import _core as core  # noqa: E402
 import _supabase as store  # noqa: E402
 
+try:
+    from _motion_labels import MOTION_LABELS  # noqa: E402
+except ImportError:  # no motions exported
+    MOTION_LABELS = frozenset()
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("personal_signs_cloud")
 
@@ -212,7 +217,14 @@ async def recognize(body: RecognizeBody, authorization: str | None = Header(None
 async def vocabulary(authorization: str | None = Header(None)):
     """The team's sign names (no owners), for the "Show a sign" word list."""
     await _user(authorization)
-    return {"signs": core.vocabulary(await _call(store.team_examples))}
+    signs = core.vocabulary(await _call(store.team_examples))
+    known = {sign["label"] for sign in signs}
+    for sign in signs:
+        sign["has_motion"] = sign["label"] in MOTION_LABELS
+    for label in sorted(MOTION_LABELS - known):
+        signs.append({"label": label, "examples": 0, "ready": False, "has_clip": False, "has_motion": True, "kind": core.DEFAULT_KIND})
+    signs.sort(key=lambda sign: sign["label"])
+    return {"signs": signs}
 
 
 class ShowBody(BaseModel):
@@ -224,10 +236,11 @@ def _show(user: dict, text: str) -> dict:
     by_label: dict[str, list[dict]] = {}
     for item in examples:
         by_label.setdefault(item["label"], []).append(item)
-    parts = core.words_to_labels(text[:400], set(by_label))
+    parts = core.words_to_labels(text[:400], set(by_label) | set(MOTION_LABELS))
     for part in parts:
         part["url"] = None
-        if part["label"]:
+        part["motion"] = bool(part["label"] and part["label"] in MOTION_LABELS)
+        if part["label"] and part["label"] in by_label:
             chosen = core.best_example(by_label[part["label"]], prefer_owner=user["id"])
             if chosen is not None:
                 part["url"] = store.signed_clip_url(chosen["clip_path"])

@@ -180,7 +180,8 @@ the server only does the quality check and DTW matching (numpy).
   ([docs/accuracy.md](docs/accuracy.md)).
 - **Live mode:** sign one sign after another; each is cut out and recognized
   as you pause, with optional speech and clip playback.
-- **Show a sign:** type words and the team's recordings play in order.
+- **Show a sign:** type words and a 3D avatar signs them, moving the way the
+  reference signers did (99 signs from the INCLUDE dataset); other signs play as recordings.
 - `python cloud/tune.py` measures accuracy on the team's data and suggests cut-offs.
 
 Setup: [docs/cloud-hosting.md](docs/cloud-hosting.md).

@@ -58,9 +58,11 @@
       <div class="camera">
         <video id="video" playsinline muted></video>
         <video id="player" playsinline hidden></video>
+        <div class="avatar-stage" id="avatarStage" hidden></div>
         <div class="captions" id="captions" aria-live="polite"></div>
         <div class="pip" id="pip-wrap">
           <video id="pip" playsinline muted hidden></video>
+          <div class="pip-avatar" id="pipAvatar" hidden></div>
           <span class="pip-label" id="pipLabel"></span>
         </div>
         <div class="placeholder" id="placeholder">
@@ -157,7 +159,7 @@
       <!-- Show a sign -->
       <section class="card panel" id="showPanel" aria-labelledby="showTitle" hidden>
         <h2 id="showTitle">Show a sign</h2>
-        <p class="lead">Type words and the team's recordings of those signs play one after another.</p>
+        <p class="lead">Type words and the avatar signs them one after another, the way the reference signers do.</p>
         <div class="field">
           <label for="showText">Words</label>
           <input id="showText" maxlength="200" autocomplete="off" placeholder="e.g. hello thank you">
@@ -170,6 +172,7 @@
           <button class="btn btn-ghost toggle" id="slowMotion" type="button" aria-pressed="false" title="Play at half speed">🐢 Slow</button>
           <button class="btn btn-ghost" id="showClear" type="button">Clear</button>
         </div>
+        <p class="credit">Avatar movements come from the INCLUDE Indian Sign Language dataset (Sridhar et al., ACM Multimedia 2020, CC BY 4.0). Signs taught by the team without a motion play as recordings.</p>
       </section>
 
       <section class="card panel" aria-labelledby="mySignsTitle">
