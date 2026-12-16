@@ -151,8 +151,18 @@ export class SigningAvatar {
     add(new THREE.CylinderGeometry(0.052, 0.06, 0.15, 20), skin, 0, 0.56, 0);
     add(new THREE.SphereGeometry(0.125, 36, 28), skin, 0, 0.735, 0, [0.92, 1.06, 0.95]);
     for (const sx of [-1, 1]) add(new THREE.SphereGeometry(0.03, 14, 12), skin, sx * 0.117, 0.725, 0.0, [0.5, 1, 0.9]);  // ears
-    add(new THREE.SphereGeometry(0.134, 36, 24, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat, 0, 0.75, -0.012, [0.94, 1.0, 0.98]);
-    add(new THREE.SphereGeometry(0.09, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.45), hairMat, 0.02, 0.8, 0.06, [1.2, 0.5, 0.9]);  // fringe
+    // hair: a cap that stays above the brows and reaches lower at the back, a swept fringe
+    // with a little lift on top, and sideburns
+    const glossyHair = material(COLORS.hair, 0.45, { metalness: 0.05 });
+    const cap = add(new THREE.SphereGeometry(0.138, 40, 28, 0, Math.PI * 2, 0, Math.PI * 0.44), glossyHair, 0, 0.752, -0.012, [0.97, 1.0, 1.0]);
+    cap.rotation.x = -0.28;   // front edge up, back edge down
+    add(new THREE.SphereGeometry(0.12, 36, 24, 0, Math.PI * 2, 0, Math.PI * 0.66), glossyHair, 0, 0.732, -0.03, [0.99, 1.0, 0.82]);  // back and nape
+    const fringe = [[-0.055, 0.812, 0.086, 0.42, 1.0], [0.0, 0.828, 0.09, 0.18, 1.15], [0.05, 0.816, 0.084, -0.28, 1.0], [-0.092, 0.8, 0.06, 0.7, 0.8], [0.09, 0.802, 0.058, -0.6, 0.8]];
+    for (const [x, y, z, tilt, size] of fringe) {
+      const lock = add(new THREE.SphereGeometry(0.046, 20, 14), glossyHair, x, y, z, [1.45 * size, 0.42 * size, 0.8 * size]);
+      lock.rotation.set(0.3, 0, tilt);
+    }
+    for (const sx of [-1, 1]) add(new THREE.SphereGeometry(0.022, 14, 10), glossyHair, sx * 0.116, 0.712, 0.028, [0.45, 1.5, 0.8]);  // sideburns
     // face: eyes (white + iris), brows, nose, mouth
     for (const sx of [-1, 1]) {
       add(new THREE.SphereGeometry(0.018, 16, 12), material(COLORS.eyeWhite, 0.3), sx * 0.046, 0.748, 0.102, [1, 0.8, 0.6]);
