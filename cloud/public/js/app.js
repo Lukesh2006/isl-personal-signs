@@ -535,7 +535,7 @@ async function liveLoop() {
     frames++;
     if (frames % 20 === 0) $("liveRate").textContent = `${(frames / ((performance.now() - started) / 1000)).toFixed(1)} fps`;
     const elapsed = performance.now() - t;
-    await sleep(Math.max(0, 110 - elapsed));
+    await sleep(Math.max(0, 90 - elapsed));
   }
 }
 
@@ -681,7 +681,7 @@ async function showSentence() {
         await player.play().catch(() => {});
         await new Promise((resolve) => { player.onended = resolve; player.onerror = resolve; setTimeout(resolve, 8000); });
       }
-      if (run === playRun) await sleep(200);
+      if (run === playRun) await sleep(80);
     }
     if (run === playRun) { captionWords(parts, -1); if (figure) { showAvatar(true); figure.rest(); } }
   } catch (error) {

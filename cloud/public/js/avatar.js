@@ -3,31 +3,39 @@
 // Each motion frame holds 48 joints: L_shoulder, L_elbow, L_wrist, R_shoulder, R_elbow,
 // R_wrist, then 21 joints per hand (MediaPipe hand order). Units are metres-like, x to the
 // viewer's right, y up, z towards the viewer. The figure's head and torso are fixed; arms,
-// hands and fingers follow the recording.
-import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+// hands and fingers follow the recording. Needs the "three" import map in the page.
+import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 
 const HAND_PARENT = [-1, 0, 1, 2, 3, 0, 5, 6, 7, 0, 9, 10, 11, 0, 13, 14, 15, 0, 17, 18, 19];
 const KNUCKLES = [5, 9, 13, 17];
+const TIPS = [4, 8, 12, 16, 20];
+const THUMB = [1, 2, 3, 4];
 const JOINTS = { lShoulder: 0, lElbow: 1, lWrist: 2, rShoulder: 3, rElbow: 4, rWrist: 5, lHand: 6, rHand: 27 };
-const COLORS = { skin: 0xd8a27c, skinDark: 0xb9835f, cloth: 0x4b5bd6, clothDark: 0x3443b8, hair: 0x2a1b13, eye: 0x1b1b24, mouth: 0xa85a5a };
+const COLORS = {
+  skin: 0xd9a884, cloth: 0x4a5ad8, clothDark: 0x3b48b5, hair: 0x27170f, eyeWhite: 0xf4f1ec, iris: 0x2a1f1a,
+  mouth: 0xb0605a, nail: 0xe8c3ad,
+};
+// Finger bone radii from the knuckle outwards: proximal, middle, distal (thumb a little thicker).
+const PHALANX = [0.0115, 0.0098, 0.0086];
+const THUMB_PHALANX = [0.014, 0.0118, 0.0098];
 
 const UP = new THREE.Vector3(0, 1, 0);
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
 const tmpDir = new THREE.Vector3();
-const tmpQuat = new THREE.Quaternion();
 const tmpMatrix = new THREE.Matrix4();
 
-function material(color, roughness = 0.6) {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.05 });
+function material(color, roughness = 0.55, extra = {}) {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.0, ...extra });
 }
 
-/** A unit cylinder that can be stretched between two points (spheres at the joints round it off). */
+/** A unit cylinder (optionally tapered) stretched between two points. */
 class Bone {
-  constructor(parent, radius, mat) {
-    this.radius = radius;
-    this.mesh = new THREE.Mesh(Bone.geometry, mat);
-    this.mesh.castShadow = true;
+  constructor(parent, radiusStart, radiusEnd, mat) {
+    this.radiusStart = radiusStart;
+    this.radiusEnd = radiusEnd;
+    this.mesh = new THREE.Mesh(radiusEnd === radiusStart ? Bone.straight : Bone.tapered, mat);
     parent.add(this.mesh);
   }
 
@@ -38,22 +46,22 @@ class Bone {
     this.mesh.visible = true;
     this.mesh.position.addVectors(a, b).multiplyScalar(0.5);
     this.mesh.quaternion.setFromUnitVectors(UP, tmpDir.normalize());
-    this.mesh.scale.set(this.radius, length, this.radius);
+    this.mesh.scale.set(this.radiusStart, length, this.radiusStart);
   }
 }
-Bone.geometry = new THREE.CylinderGeometry(1, 1, 1, 14, 1);
+Bone.straight = new THREE.CylinderGeometry(1, 1, 1, 16, 1);
+Bone.tapered = new THREE.CylinderGeometry(0.82, 1, 1, 16, 1);   // narrower towards the fingertip
 
 class Joint {
   constructor(parent, radius, mat) {
     this.mesh = new THREE.Mesh(Joint.geometry, mat);
     this.mesh.scale.setScalar(radius);
-    this.mesh.castShadow = true;
     parent.add(this.mesh);
   }
 
   set(p) { this.mesh.position.copy(p); }
 }
-Joint.geometry = new THREE.SphereGeometry(1, 18, 14);
+Joint.geometry = new THREE.SphereGeometry(1, 20, 16);
 
 /** The avatar's rest pose: arms down, fingers relaxed. */
 function restPose() {
@@ -83,20 +91,31 @@ export class SigningAvatar {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.domElement.style.width = "100%";
     this.renderer.domElement.style.height = "100%";
     this.renderer.domElement.style.display = "block";
     container.append(this.renderer.domElement);
-    this.camera = new THREE.PerspectiveCamera(small ? 40 : 34, 1, 0.1, 10);
-    this.camera.position.set(0, 0.42, small ? 1.9 : 2.15);
-    this.camera.lookAt(0, 0.33, 0);
+    this.camera = new THREE.PerspectiveCamera(small ? 38 : 32, 1, 0.1, 10);
+    this.camera.position.set(0, 0.46, small ? 1.95 : 2.25);
+    this.camera.lookAt(0, 0.36, 0);
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x404866, 0.9));
-    const key = new THREE.DirectionalLight(0xffffff, 1.4);
-    key.position.set(1.2, 2.2, 2.4);
+    // Soft studio lighting: an environment for reflections plus a key and a rim light.
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+    } catch (_) { /* environment maps unsupported: lights below still work */ }
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3f66, 0.55));
+    const key = new THREE.DirectionalLight(0xfff2e6, 1.6);
+    key.position.set(1.3, 2.4, 2.2);
     this.scene.add(key);
-    const rim = new THREE.DirectionalLight(0x9fb4ff, 0.8);
-    rim.position.set(-1.6, 1.0, -1.5);
+    const fill = new THREE.DirectionalLight(0xdfe6ff, 0.5);
+    fill.position.set(-1.8, 0.8, 1.5);
+    this.scene.add(fill);
+    const rim = new THREE.DirectionalLight(0x9fb4ff, 0.9);
+    rim.position.set(-1.2, 1.4, -2.0);
     this.scene.add(rim);
 
     this.figure = new THREE.Group();
@@ -105,7 +124,6 @@ export class SigningAvatar {
     this.current = Float32Array.from(restPose());
     this._apply(this.current);
 
-    this.motion = null;
     this.playing = false;
     this._raf = null;
     this.resize();
@@ -115,51 +133,64 @@ export class SigningAvatar {
   }
 
   _buildBody() {
-    const skin = material(COLORS.skin), cloth = material(COLORS.cloth, 0.8);
-    // torso
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.34, 6, 18), cloth);
-    torso.position.set(0, 0.17, 0);
-    torso.scale.set(1.12, 1, 0.58);
-    this.figure.add(torso);
+    const skin = material(COLORS.skin, 0.5);
+    const cloth = material(COLORS.cloth, 0.85);
+    const hairMat = material(COLORS.hair, 0.7);
+    const add = (geometry, mat, x, y, z, scale = [1, 1, 1]) => {
+      const mesh = new THREE.Mesh(geometry, mat);
+      mesh.position.set(x, y, z);
+      mesh.scale.set(...scale);
+      this.figure.add(mesh);
+      return mesh;
+    };
+    // torso: chest, waist and a collar
+    add(new THREE.CapsuleGeometry(0.2, 0.3, 8, 24), cloth, 0, 0.2, 0, [1.14, 1, 0.6]);
+    add(new THREE.CapsuleGeometry(0.17, 0.2, 8, 24), cloth, 0, -0.02, 0.005, [1.08, 1, 0.6]);
+    add(new THREE.TorusGeometry(0.07, 0.018, 10, 28), material(COLORS.clothDark, 0.8), 0, 0.515, 0.01, [1, 1, 0.75]).rotation.x = Math.PI / 2;
     // neck and head
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.14, 16), skin);
-    neck.position.set(0, 0.55, 0);
-    this.figure.add(neck);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.125, 32, 24), skin);
-    head.position.set(0, 0.73, 0);
-    head.scale.set(0.92, 1.05, 0.95);
-    this.figure.add(head);
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.133, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.55), material(COLORS.hair, 0.9));
-    hair.position.set(0, 0.74, -0.012);
-    hair.scale.set(0.94, 1.0, 0.98);
-    this.figure.add(hair);
+    add(new THREE.CylinderGeometry(0.052, 0.06, 0.15, 20), skin, 0, 0.56, 0);
+    add(new THREE.SphereGeometry(0.125, 36, 28), skin, 0, 0.735, 0, [0.92, 1.06, 0.95]);
+    for (const sx of [-1, 1]) add(new THREE.SphereGeometry(0.03, 14, 12), skin, sx * 0.117, 0.725, 0.0, [0.5, 1, 0.9]);  // ears
+    add(new THREE.SphereGeometry(0.134, 36, 24, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat, 0, 0.75, -0.012, [0.94, 1.0, 0.98]);
+    add(new THREE.SphereGeometry(0.09, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.45), hairMat, 0.02, 0.8, 0.06, [1.2, 0.5, 0.9]);  // fringe
+    // face: eyes (white + iris), brows, nose, mouth
     for (const sx of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.014, 12, 10), material(COLORS.eye, 0.3));
-      eye.position.set(sx * 0.045, 0.745, 0.108);
-      this.figure.add(eye);
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.007, 0.01), material(COLORS.hair));
-      brow.position.set(sx * 0.045, 0.775, 0.108);
-      brow.rotation.z = sx * -0.15;
-      this.figure.add(brow);
+      add(new THREE.SphereGeometry(0.018, 16, 12), material(COLORS.eyeWhite, 0.3), sx * 0.046, 0.748, 0.102, [1, 0.8, 0.6]);
+      add(new THREE.SphereGeometry(0.009, 12, 10), material(COLORS.iris, 0.25), sx * 0.046, 0.748, 0.114);
+      const brow = add(new THREE.BoxGeometry(0.042, 0.007, 0.012), hairMat, sx * 0.047, 0.782, 0.105);
+      brow.rotation.z = sx * -0.12;
     }
-    const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.006, 8, 16, Math.PI), material(COLORS.mouth, 0.5));
-    mouth.position.set(0, 0.69, 0.112);
+    add(new THREE.SphereGeometry(0.014, 14, 10), skin, 0, 0.718, 0.118, [0.8, 1.2, 0.9]);
+    const mouth = add(new THREE.TorusGeometry(0.024, 0.0055, 8, 20, Math.PI), material(COLORS.mouth, 0.45), 0, 0.692, 0.112);
     mouth.rotation.set(0, 0, Math.PI);
-    this.figure.add(mouth);
 
-    // arms: short sleeve (cloth) upper arm, skin forearm
+    // arms: short sleeve (cloth) upper arm, skin forearm, shoulder caps
     this.bones = {};
     this.joints = {};
     for (const side of ["l", "r"]) {
-      this.bones[side + "Upper"] = new Bone(this.figure, 0.052, cloth);
-      this.bones[side + "Fore"] = new Bone(this.figure, 0.042, skin);
-      this.joints[side + "Shoulder"] = new Joint(this.figure, 0.062, cloth);
-      this.joints[side + "Elbow"] = new Joint(this.figure, 0.046, skin);
-      this.joints[side + "Wrist"] = new Joint(this.figure, 0.036, skin);
-      // hand: palm bones thicker, finger bones thin, small joint spheres, a flat palm pad
-      this.bones[side + "Hand"] = HAND_PARENT.map((parent, index) => (parent < 0 ? null : new Bone(this.figure, KNUCKLES.includes(index) ? 0.02 : 0.0115, skin)));
-      this.joints[side + "Hand"] = HAND_PARENT.map((parent, index) => new Joint(this.figure, index === 0 ? 0.03 : (KNUCKLES.includes(index) ? 0.019 : 0.0125), skin));
-      const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), skin);
+      this.bones[side + "Upper"] = new Bone(this.figure, 0.053, 0.053, cloth);
+      this.bones[side + "Fore"] = new Bone(this.figure, 0.041, 0.041, skin);
+      this.joints[side + "Shoulder"] = new Joint(this.figure, 0.066, cloth);
+      this.joints[side + "Elbow"] = new Joint(this.figure, 0.045, skin);
+      this.joints[side + "Wrist"] = new Joint(this.figure, 0.034, skin);
+      // hand: palm bones under a rounded palm, tapered finger segments, round fingertips
+      this.bones[side + "Hand"] = HAND_PARENT.map((parent, index) => {
+        if (parent < 0) return null;
+        if (KNUCKLES.includes(index)) return new Bone(this.figure, 0.019, 0.019, skin);
+        const chain = THUMB.includes(index) ? THUMB_PHALANX : PHALANX;
+        const step = THUMB.includes(index) ? index - 2 : (index - 1) % 4 - 1;   // 0 proximal, 1 middle, 2 distal
+        const radius = chain[Math.max(0, Math.min(2, step))];
+        return new Bone(this.figure, radius, radius * 0.82, skin);
+      });
+      this.joints[side + "Hand"] = HAND_PARENT.map((parent, index) => {
+        if (index === 0) return new Joint(this.figure, 0.03, skin);
+        if (KNUCKLES.includes(index)) return new Joint(this.figure, 0.018, skin);
+        if (TIPS.includes(index)) return new Joint(this.figure, THUMB.includes(index) ? 0.0098 : 0.0084, material(COLORS.nail, 0.4));
+        const chain = THUMB.includes(index) ? THUMB_PHALANX : PHALANX;
+        const step = THUMB.includes(index) ? index - 1 : (index - 1) % 4;
+        return new Joint(this.figure, chain[Math.max(0, Math.min(2, step))] * 1.02, skin);
+      });
+      const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), skin);
       this.figure.add(palm);
       this.joints[side + "Palm"] = palm;
     }
@@ -183,7 +214,7 @@ export class SigningAvatar {
         this.joints[side + "Hand"][j].set(p);
         if (HAND_PARENT[j] >= 0) this.bones[side + "Hand"][j].set(points[HAND_PARENT[j]], p);
       });
-      // palm pad: oriented by wrist->middle knuckle (y) and index->pinky knuckle (x)
+      // palm: a rounded pad oriented by wrist->middle knuckle (y) and index->pinky knuckle (x)
       const palm = this.joints[side + "Palm"];
       const centre = tmpA.copy(points[0]).add(points[5]).add(points[9]).add(points[13]).add(points[17]).multiplyScalar(0.2);
       const yAxis = tmpB.subVectors(points[9], points[0]);
@@ -197,8 +228,7 @@ export class SigningAvatar {
         tmpMatrix.makeBasis(xAxis, yAxis, zAxis);
         palm.quaternion.setFromRotationMatrix(tmpMatrix);
         palm.position.copy(centre);
-        // a flat pad a little wider than the knuckle span and a bit shorter than wrist-to-knuckle
-        palm.scale.set(span * 0.62, length * 0.52, 0.014);
+        palm.scale.set(span * 0.64, length * 0.56, 0.017);
         palm.visible = true;
       } else {
         palm.visible = false;
@@ -236,11 +266,11 @@ export class SigningAvatar {
   }
 
   /** Play one motion ({fps, frames}) at `rate`x speed; resolves when it ends (or stop() is called). */
-  async play(motion, { rate = 1 } = {}) {
+  async play(motion, { rate = 1, blend = 0.22 } = {}) {
     this.stop();
     this.playing = true;
     const frames = motion.frames;
-    await this._blend(frames[0], 0.35);
+    await this._blend(frames[0], blend);
     if (!this.playing) return;
     await new Promise((resolve) => {
       const start = performance.now();
@@ -266,7 +296,7 @@ export class SigningAvatar {
   async rest() {
     this.stop();
     this.playing = true;
-    await this._blend(Float32Array.from(restPose()), 0.5);
+    await this._blend(Float32Array.from(restPose()), 0.45);
     this.playing = false;
   }
 
