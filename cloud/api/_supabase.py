@@ -12,6 +12,7 @@ Two kinds of access:
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -32,6 +33,7 @@ TABLE = "sign_examples"
 BUCKET = "sign-clips"
 PAGE_SIZE = 1000  # Supabase returns at most 1000 rows per request by default
 TIMEOUT = 15
+BULK_TIMEOUT = 60  # the first load of every example can be tens of MB
 TOKEN_CACHE_SECONDS = 60
 FULL_RELOAD_SECONDS = 10 * 60
 RECORD_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -92,14 +94,16 @@ def _error_text(raw: bytes) -> str:
 
 
 def _request(method: str, path: str, headers: dict[str, str], body: bytes | None = None,
-             content_type: str | None = None) -> object:
-    headers = {"Accept": "application/json", **headers}
+             content_type: str | None = None, timeout: float = TIMEOUT) -> object:
+    headers = {"Accept": "application/json", "Accept-Encoding": "gzip", **headers}
     if content_type:
         headers["Content-Type"] = content_type
     request = urllib.request.Request(base_url() + path, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310 - configured URL
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - configured URL
             raw = response.read()
+            if response.headers.get("Content-Encoding", "").lower() == "gzip":
+                raw = gzip.decompress(raw)
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
         detail = _error_text(exc.read())
@@ -117,9 +121,9 @@ def _request(method: str, path: str, headers: dict[str, str], body: bytes | None
 
 
 def _admin(method: str, path: str, body: bytes | None = None, content_type: str | None = None,
-           extra: dict[str, str] | None = None) -> object:
+           extra: dict[str, str] | None = None, timeout: float = TIMEOUT) -> object:
     try:
-        return _request(method, path, {**_key_headers(_secret_key()), **(extra or {})}, body, content_type)
+        return _request(method, path, {**_key_headers(_secret_key()), **(extra or {})}, body, content_type, timeout)
     except AuthError as exc:
         logger.error("Supabase refused the server's secret key")
         raise UpstreamError("The server's Supabase key is wrong. Check the Vercel settings.") from exc
@@ -132,7 +136,7 @@ def _rows(query: dict[str, str]) -> list[dict]:
     while True:
         page = {**query, "limit": str(PAGE_SIZE), "offset": str(offset)}
         page.setdefault("order", "id")
-        batch = _admin("GET", f"/rest/v1/{TABLE}?" + urllib.parse.urlencode(page)) or []
+        batch = _admin("GET", f"/rest/v1/{TABLE}?" + urllib.parse.urlencode(page), timeout=BULK_TIMEOUT) or []
         if not isinstance(batch, list):
             raise UpstreamError("The account server answered unexpectedly.")
         items.extend(batch)
@@ -341,6 +345,20 @@ def load_secret_key(key_file: str | None = None) -> None:
         return
     host = base_url().split("//", 1)[-1]
     os.environ["SUPABASE_SECRET_KEY"] = getpass.getpass(f"Secret key of the Supabase project {host} (sb_secret_..., hidden): ").strip()
+
+
+def warm_up() -> None:
+    """Load the team's examples in the background right after a cold start."""
+    if not os.environ.get("SUPABASE_URL") or not os.environ.get("SUPABASE_SECRET_KEY"):
+        return
+
+    def load() -> None:
+        try:
+            team_examples()
+        except Exception as exc:  # noqa: BLE001 - the next request simply loads again
+            logger.warning("Warm-up load failed: %s", exc)
+
+    threading.Thread(target=load, name="warm-up", daemon=True).start()
 
 
 def keep_alive() -> int:

@@ -83,9 +83,28 @@ async function startCamera() {
   $("placeholder").hidden = true;
   $("guide").hidden = false;
   $("startCamera").textContent = "📷 Restart camera";
+  setTimeout(checkPictureBrightness, 2500);
   const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
   $("flipCamera").hidden = cameras.length < 2;
   updateButtons();
+}
+
+/** Warn when the camera delivers a black picture (lens cover, dark room, camera used elsewhere). */
+function checkPictureBrightness() {
+  const video = $("video");
+  if (!stream || !video.videoWidth) return;
+  const canvas = document.createElement("canvas");
+  canvas.width = 64; canvas.height = 48;
+  const context = canvas.getContext("2d");
+  context.drawImage(video, 0, 0, 64, 48);
+  const data = context.getImageData(0, 0, 64, 48).data;
+  let sum = 0;
+  for (let i = 0; i < data.length; i += 4) sum += data[i] + data[i + 1] + data[i + 2];
+  const mean = sum / (data.length / 4) / 3;
+  if (mean < 25) {
+    message(currentMode() === "teach" ? "teachMessage" : "recognizeMessage",
+      "The camera picture is almost black. Check the lens cover or privacy switch, turn on a light, or close other apps using the camera, then press Restart camera.", "warn");
+  }
 }
 
 // Recording ------------------------------------------------------------------------------
@@ -626,6 +645,7 @@ async function showSentence() {
 function leaveShowMode() {
   playRun++;
   $("player").pause();
+  $("captions").replaceChildren();
   $("player").hidden = true;
   $("video").hidden = false;
   $("placeholder").hidden = !!stream;
@@ -715,15 +735,24 @@ function setKind(next) {
   $("kindCustom").setAttribute("aria-pressed", String(kind === "custom_gesture"));
 }
 
-async function loadMine() {
-  const [mine, stats] = await Promise.all([api("/api/me/examples"), api("/api/stats").catch(() => null)]);
-  mySigns = mine.signs || {};
-  renderSigns();
-  if (stats) {
+async function loadTeamStats(attempt = 0) {
+  try {
+    const stats = await api("/api/stats");
     teamStats = stats;
     $("statTeam").textContent = stats.signs;
     $("statPeople").textContent = stats.people;
+  } catch (_) {
+    // The server loads every example on its first request after idling; try again shortly.
+    if (attempt < 3) setTimeout(() => loadTeamStats(attempt + 1), 4000 * (attempt + 1));
+    else { $("statTeam").textContent = "–"; $("statPeople").textContent = "–"; }
   }
+}
+
+async function loadMine() {
+  const mine = await api("/api/me/examples");
+  mySigns = mine.signs || {};
+  renderSigns();
+  loadTeamStats();
 }
 
 // Modes ---------------------------------------------------------------------------------------

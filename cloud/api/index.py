@@ -31,7 +31,7 @@ import _supabase as store  # noqa: E402
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("personal_signs_cloud")
 
-VERSION = "cloud-2.1"
+VERSION = "cloud-2.2"
 MAX_CLIP_BYTES = 4 * 1024 * 1024  # Vercel accepts request bodies up to 4.5 MB
 
 app = FastAPI(title="Personal ISL Signs (cloud)", version=VERSION, docs_url=None, redoc_url=None)
@@ -56,6 +56,7 @@ class _VercelPath:
 
 
 app.add_middleware(_VercelPath)
+store.warm_up()  # start loading the examples now, not on the first request
 
 
 async def _call(function, *args):

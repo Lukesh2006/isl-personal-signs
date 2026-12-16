@@ -375,6 +375,23 @@ class SupabaseClient(unittest.TestCase):
             os.environ.pop(name, None)
         store._examples.clear()
 
+    def test_gzip_responses_are_decoded(self):
+        import gzip
+        import io
+
+        class FakeResponse(io.BytesIO):
+            headers = {"Content-Encoding": "gzip"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        payload = gzip.compress(json.dumps([{"id": "r1"}]).encode())
+        with patch.object(store.urllib.request, "urlopen", lambda request, timeout: FakeResponse(payload)):
+            self.assertEqual(store._request("GET", "/rest/v1/x", {"apikey": "k"}), [{"id": "r1"}])
+
     def test_key_headers(self):
         self.assertEqual(store._key_headers("sb_secret_x"), {"apikey": "sb_secret_x"})
         self.assertEqual(store._key_headers("eyJ.old.jwt"), {"apikey": "eyJ.old.jwt", "Authorization": "Bearer eyJ.old.jwt"})
