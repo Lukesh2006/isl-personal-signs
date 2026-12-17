@@ -12,8 +12,8 @@ both directions: sign → text/speech, and text/speech → a 3D avatar that sign
 > **Live site:** https://signs.signbridgeco.xyz — part of the SignBridge project (https://signbridgeco.xyz).
 
 This README is written so that a new teammate, a reviewer or a future developer can
-understand the whole project from one page. Section 1 is for everyone; sections 5–8 are for
-people who will change the code.
+understand the whole project from one page. Sections 1–4 are for everyone; sections 8–9 are
+for people who will change the code.
 
 ---
 
@@ -21,15 +21,17 @@ people who will change the code.
 
 1. [What it does, in one minute](#1-what-it-does-in-one-minute)
 2. [Why it exists](#2-why-it-exists)
-3. [Using the site](#3-using-the-site)
-4. [How it works](#4-how-it-works)
-5. [Architecture and data](#5-architecture-and-data)
-6. [Accuracy so far](#6-accuracy-so-far)
-7. [For developers](#7-for-developers)
-8. [The original laptop engine](#8-the-original-laptop-engine)
-9. [Limitations and known gaps](#9-limitations-and-known-gaps)
-10. [Roadmap](#10-roadmap)
-11. [Privacy, credits and license](#11-privacy-credits-and-license)
+3. [All features](#3-all-features)
+4. [Advantages over other sign-language recognizers](#4-advantages-over-other-sign-language-recognizers)
+5. [Using the site](#5-using-the-site)
+6. [How it works](#6-how-it-works)
+7. [Architecture and data](#7-architecture-and-data)
+8. [Accuracy so far](#8-accuracy-so-far)
+9. [For developers](#9-for-developers)
+10. [The original laptop engine](#10-the-original-laptop-engine)
+11. [Limitations and known gaps](#11-limitations-and-known-gaps)
+12. [Roadmap](#12-roadmap)
+13. [Privacy, credits and license](#13-privacy-credits-and-license)
 
 ---
 
@@ -67,12 +69,127 @@ route:
    learns from the user's corrections.
 4. **It signs back**, so hearing people can type or speak and a Deaf teammate sees ISL.
 
-It was first a FastAPI server on a laptop (section 8); it now runs free in the cloud for the
+It was first a FastAPI server on a laptop (section 10); it now runs free in the cloud for the
 whole team.
 
-## 3. Using the site
+## 3. All features
 
-### 3.1 Getting in
+Everything below is live today at https://signs.signbridgeco.xyz.
+
+### Accounts and team
+
+- One account per person (e-mail + password, no confirmation mail), password reset by link,
+  1-hour login tokens refreshed automatically; you stay signed in on the device.
+- **Private by account, shared by team:** your sign list and clips are visible only to you;
+  recognition for everyone runs against every account's examples, pooled by sign name.
+- Header counters: your signs, your clips, team signs (with 3+ clips), teammates.
+- A built-in **reference vocabulary**: about 770 examples of 108 standard ISL signs from the
+  INCLUDE dataset, so a new team can recognize and show standard signs on day one.
+
+### Teaching a sign
+
+- 3-2-1 countdown, 2.5-second recording, 16 evenly spaced frames analysed in the browser.
+- **Reliability gate** on every clip: hands tracked in enough frames, body tracked, real
+  movement, consistency with the other clips of that sign and distance from other signs.
+  Rejected clips show the reason; doubtful ones can be **saved anyway** (the confirmation
+  is stored with the clip) or **discarded**.
+- Sign type: *my way of an ISL sign* or *my own custom gesture* — fixed after the first clip,
+  so a custom gesture is never shown as standard ISL.
+- **Word type** (noun, verb, adjective, pronoun, greeting, place, time, question) for words
+  the dictionary does not know; dictionary words are typed automatically.
+- Team sign names are suggested while typing so clips pool under one name; quick-pick chips
+  of your own signs; a progress bar (*2 of 3 clips* → *ready ✨*).
+- **Your signs** list with each clip's date and gate result, and **Undo** per clip (deletes
+  the video too).
+- Camera helpers: outline guide, front/back camera switch, a warning when the picture is
+  black or very dark, automatic head-crop retry when the face is small in full-body framing.
+
+### Recognizing
+
+- **Recognize once:** verdict (✅ / 🤔 / ❌), the word in your language, a confidence bar,
+  the ranking of nearest signs with their distances, **"It was this"** buttons on the
+  runners-up, and **Yes / No / Which sign was it?** — every answer is saved as a new example.
+- **"Did you mean…"** sentence suggestions under the result, in your language; tap one to
+  hear it and watch the avatar sign it (the recognition itself is never changed).
+- **Live mode:** continuous signing with automatic segmentation (sign starts after 140 ms
+  of movement, ends after a 300 ms pause, 0.45–3.2 s long); each segment is recognized while
+  you keep signing. Word chips: green = recognized, amber **X?** with ✓ (teach it) / ✕
+  (choose among the runners-up), red **?** = not recognized. **🔊 Speak** each word,
+  **🎬 Show** the sign in a picture-in-picture avatar, **Clear**, live frame-rate badge, and
+  suggestions for the last few words.
+- Camera-independent matching: shoulder-centred, shoulder-width-scaled, aspect-ratio-
+  corrected features; rest frames trimmed; a sign is scored by its two nearest examples from
+  any teammate; accept / "was this X?" / reject bands with a lead rule over the runner-up.
+
+### Showing a sign (text or speech → ISL)
+
+- Type words or a whole sentence; only the words the team has taught are signed, in **ISL
+  order** (time words first, verbs last); *is, the, இது, है …* and untaught words are greyed
+  in the captions, never guessed.
+- **🎤 voice input** in the chosen language (browser speech recognition).
+- **3D avatar** with face, articulated arms and tapered fingers, driven by **recorded
+  movements of real signers** for 99 signs; signs without a motion play as the teammate's
+  own clip (your own clip preferred, otherwise the most typical take). Smooth blending
+  between signs, captions above the stage, **🐢 Slow** at half speed.
+- Word chips in your language (English underneath) with a filter as you type; tap to add.
+
+### Languages
+
+- 🌐 English, Tamil, Hindi, Telugu, Malayalam — words in results, chips, captions and your
+  sign list; voice input and speech output per language (English fallback with a note when
+  the device has no voice); the choice is remembered on the device.
+- Input in any script **or typed in Latin letters** (*vanakkam nandri*, *mujhe bus chahiye*,
+  *enikku bus venam*); glued case endings and conjugated verbs are understood.
+- **Sentence suggestions** built by grammar rules: subject–object–verb order, case endings,
+  verb agreement, Hindi gender agreement, natural dative forms for feelings and want/like,
+  greetings and time words as prefixes.
+- A 110-word dictionary with word types, pronouns, 14 verbs and fillers, editable in one file.
+
+### Platform and operations
+
+- Runs in the browser (MediaPipe on the GPU, CPU fallback); **only 278 numbers per frame
+  leave the browser** when recognizing — the video stays on the device.
+- Free hosting: Vercel Python function (Mumbai region) + Supabase (auth, table with row-level
+  security, private clip bucket with signed links). A daily keep-alive keeps the free
+  database from pausing; cold-start mitigations (compressed responses, warm-up thread,
+  client retries).
+- Admin tools: import old laptop clips, import the INCLUDE reference set, rename/merge a
+  sign, measure accuracy and suggest cut-offs, export avatar motions, rebuild the dictionary.
+- 90 offline automated tests; the original laptop engine with CLI, API and a free
+  self-hosting recipe is kept and compatible (section 10).
+
+## 4. Advantages over other sign-language recognizers
+
+Typical published ISL/ASL recognizers (see [docs/research.md](docs/research.md): INCLUDE,
+WLASL, Video Swin, Sign Language Transformers) are neural networks trained once on a large
+dataset with a **fixed list of signs**. They are the right tool for a big shared vocabulary,
+but they have practical problems for a small team with its own signs. This project is built
+around those problems.
+
+| | Typical trained recognizer | Personal ISL Signs |
+| --- | --- | --- |
+| **Adding a sign** | Collect hundreds of clips, retrain on a GPU (hours), redeploy | Record **3 clips** in the browser; usable immediately, no training step |
+| **Your own way of signing** | Must match the dataset's signers; regional variants and invented gestures are errors | Learns **your** variant; custom gestures are a first-class, clearly labelled type |
+| **Unknown or untaught signs** | A classifier always outputs *some* sign (softmax) | Three honest answers: match / "Was this X?" / not recognized, with a lead rule and a shown ranking |
+| **Bad training clips** | Silently degrade the model | A **reliability gate** rejects or questions each clip before it is kept |
+| **Learning after deployment** | None without a retraining cycle | Every Yes/No/"it was this" answer becomes a new example at once |
+| **Hardware** | GPU for training, often for inference | Phone or laptop browser + a tiny CPU function; recognition in well under a second |
+| **Camera setup** | Trained for a given framing, scale and aspect ratio | Shoulder-relative, scale- and aspect-corrected features: phone portrait and laptop webcam agree |
+| **Team use** | One model, usually one data owner | Per-account privacy with team-wide recognition; nobody sees others' clips |
+| **Direction** | Sign → text only | Also text/speech → **avatar signing back** with real signers' recorded motions |
+| **Languages** | Usually English labels | Five Indian-market languages for words, voice in and out, and sentence suggestions |
+| **Explainability** | A score from a black box | Distances to the nearest examples are shown; cut-offs are plain numbers that `tune.py` measures |
+| **Cost to run** | Server with a GPU or a paid API | Free tiers end to end |
+| **Cold start** | Needs its dataset | Ships with 108 reference ISL signs; a new team starts with a working vocabulary |
+
+Where the trained models win: with thousands of clips per sign and many signers they reach
+higher accuracy across strangers on a fixed vocabulary, and sentence-level models handle
+fluent signing. This project trades some of that peak accuracy for teachability, honesty and
+zero infrastructure; its numbers are in section 8 and its limits in section 11.
+
+## 5. Using the site
+
+### 5.1 Getting in
 
 1. Open https://signs.signbridgeco.xyz in **Chrome or Edge** (Safari/Firefox lack speech
    recognition; everything else works). On a phone, use the front camera in portrait.
@@ -80,59 +197,46 @@ whole team.
    stay logged in on that device; **Log out** is in the header.
 3. Allow the **camera** when asked, and the **microphone** if you want voice input.
 
-### 3.2 Teaching a sign
+### 5.2 Teaching a sign
 
 - **Start camera**, stand back so your head, shoulders and both hands are inside the outline.
 - Type the sign name (e.g. `thank you`). If a teammate already taught that sign, **use the
   same name** so the clips pool together (the box suggests team names).
-- Choose the type: *My way of an ISL sign* (a real ISL sign as you make it) or *My own
-  gesture* (something you invented). A custom gesture is never presented as standard ISL.
-- Optional **Word type** (noun, verb, adjective …) for words the built-in dictionary does not
-  know; it lets the sentence suggestions use the word properly. Dictionary words are typed
-  automatically.
-- Press **Record example**: 3-2-1 countdown, 2.5 s recording, then the check. Three saved
-  clips make the sign recognizable (the progress bar shows *3 of 3 · ready ✨*). Vary the
-  angle and distance a little between clips.
+- Choose the type: *My way of an ISL sign* or *My own gesture*.
+- Optional **Word type** for words the built-in dictionary does not know.
+- Press **Record example**: countdown, 2.5 s recording, then the check. Three saved clips
+  make the sign recognizable. Vary the angle and distance a little between clips.
 - If the check says the clip is doubtful you can **Save anyway** or **Discard**; a clip with
   hands out of frame or no motion is rejected with the reason.
-- **Your signs** at the bottom lists only your own signs and clips, each with **Undo**.
 
-### 3.3 Recognizing
+### 5.3 Recognizing
 
-- **Recognize once:** press the button, make the sign during the 2.5 s window. You get a
-  verdict, the word (in your chosen language), a confidence bar, the ranking of the closest
-  signs, and **"Did you mean…"** sentence chips. Answer **Yes / No / It was this** — your
-  answer is saved as a new example, so the recognizer improves with use.
+- **Recognize once:** press the button, make the sign during the 2.5 s window, then answer
+  **Yes / No / It was this** — your answer teaches it.
 - **Live:** press **🎥 Live** and sign naturally, pausing about half a second between signs.
-  Each detected sign appears as a word chip: green = recognized, amber **X?** = tap ✓ to
-  confirm (it learns from it) or ✕ to pick the right one, red **?** = not recognized. Turn on
-  **🔊 Speak** to hear each word, **🎬 Show** to see the avatar sign it in the corner. The
-  suggestion row under the chips offers sentences for the last few words.
+  Tap ✓ on an amber chip to confirm, ✕ to pick the right sign. Turn on **🔊 Speak** and
+  **🎬 Show** as you like; the row under the chips suggests sentences.
 
-### 3.4 Showing a sign
+### 5.4 Showing a sign
 
-Type words or a whole sentence — in any of the five languages, in its own script or typed in
-Latin letters (`vanakkam nandri`, `mujhe bus chahiye`) — or tap **🎤** and say it. Press
-**Show**: the avatar signs the taught words one after another; words ISL leaves out (*is,
-the, இது, है*) and words nobody has taught are greyed in the captions. **🐢 Slow** plays at
-half speed. Tap a word chip to add it to the box. Signs that have a recorded motion are
-played by the avatar; a sign a teammate taught without a motion plays as their video clip.
+Type words or a whole sentence in any of the five languages (own script or Latin letters), or
+tap **🎤** and say it, then **Show**. Grey captions = words that are left out or not taught
+yet. **🐢 Slow** halves the speed. Tap a chip to add that word.
 
-### 3.5 Choosing a language
+### 5.5 Choosing a language
 
-The 🌐 menu in the header switches the words everywhere (results, chips, captions, your
-signs list), the language the 🎤 listens in, and the voice used by 🔊. The page text itself
-stays English. The choice is remembered on the device.
+The 🌐 menu in the header switches the words everywhere, the language the 🎤 listens in, and
+the voice used by 🔊. The page text itself stays English.
 
-### 3.6 Tips for good clips
+### 5.6 Tips for good clips
 
 Plain background, light on your face and hands, both hands in the frame, the sign made once
 inside the 2.5 s window, no walking. Teach a sign the way you would really sign it; the
 system adapts to you, not the other way round.
 
-## 4. How it works
+## 6. How it works
 
-### 4.1 From a clip to a decision
+### 6.1 From a clip to a decision
 
 ```mermaid
 flowchart TD
@@ -174,7 +278,7 @@ tracked, almost no motion. Soft checks: the clip must be reasonably close to the
 of the same sign and not closer to another sign — doubtful clips need the user's OK, and
 that confirmation is recorded with the clip.
 
-### 4.2 It keeps learning from your answers
+### 6.2 It keeps learning from your answers
 
 ```mermaid
 flowchart TD
@@ -189,14 +293,14 @@ flowchart TD
     T --> R
 ```
 
-### 4.3 Live mode (continuous signing)
+### 6.3 Live mode (continuous signing)
 
 The browser samples the camera every 90 ms and watches hand movement. A sign starts after
 140 ms of movement, ends after a 300 ms pause (or at 3.2 s), and segments shorter than 450 ms
 are ignored. Each segment is resampled to 12 frames and recognized like a normal clip while
 you continue signing (`cloud/public/js/live.js`).
 
-### 4.4 Showing a sign: the avatar
+### 6.4 Showing a sign: the avatar
 
 The avatar (`cloud/public/js/avatar.js`, three.js) is a simple figure with a face, articulated
 arms and tapered fingers. Its movements are **recorded from real signers**: the INCLUDE ISL
@@ -206,7 +310,7 @@ The avatar replays those joint positions with smoothing and blends from one sign
 Team signs without a motion file are shown as the teammate's own recorded clip (the person's
 own clip is preferred when they have one, otherwise the most typical clip of that sign).
 
-### 4.5 Languages and grammar
+### 6.5 Languages and grammar
 
 A built-in dictionary (`cloud/lexicon/words.py`) holds the 110 reference signs in five
 languages with their word type, the pronouns, 14 common verbs and the "filler" words each
@@ -226,7 +330,7 @@ Voice input uses the browser's speech recognition (`ta-IN`, `hi-IN`, …); speec
 the browser's voices and falls back to English when the device has no voice for the
 language. Full details and the limitations list: [docs/languages-and-grammar.md](docs/languages-and-grammar.md).
 
-## 5. Architecture and data
+## 7. Architecture and data
 
 ```mermaid
 flowchart LR
@@ -282,21 +386,22 @@ flowchart LR
 - **Secrets:** `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` (and optional
   `CRON_SECRET`) are set in Vercel only. The browser never receives the secret key.
 
-## 6. Accuracy so far
+## 8. Accuracy so far
 
 | Check | Result |
 | --- | --- |
 | Team clips, body-relative metric (metric 2) | **88 %** correct on real clips, up from 75 % with the plain metric; new signers 54–81 %, up from 29–44 % ([docs/accuracy.md](docs/accuracy.md)) |
 | INCLUDE reference set, 108 signs, cross-signer | **71 %** top-1; only **2.5 %** of untaught signs wrongly accepted |
 | Original single-signer study | an untaught sign was wrongly accepted 75 % of the time with the old cut-offs → the gap rule and the wider "Was this X?" band were introduced ([docs/testing-with-signers.md](docs/testing-with-signers.md)) |
+| Speed | about 0.7 s to recognize and 1.3 s to gate-and-save a clip on a laptop CPU (laptop engine); the cloud function answers in well under a second once warm |
 | Automated tests | **90** offline tests (MediaPipe and Supabase are simulated): features, gate, DTW, bands, API, languages/grammar |
 
 `python cloud/tune.py --key-file …` measures accuracy on the team's real data and suggests
 cut-offs. More signers always help: each new person's clips are compared with everyone's.
 
-## 7. For developers
+## 9. For developers
 
-### 7.1 Set up and test
+### 9.1 Set up and test
 
 ```bash
 git clone https://github.com/Lukesh2006/isl-personal-signs.git
@@ -307,7 +412,7 @@ pip install -e ".[test]"
 python -m pytest -q tests              # 90 tests, no camera or internet needed
 ```
 
-### 7.2 Run the cloud site locally
+### 9.2 Run the cloud site locally
 
 The function can serve the pages itself; point it at a Supabase project (or a stand-in):
 
@@ -320,7 +425,7 @@ SUPABASE_SECRET_KEY=sb_secret_… PERSONAL_SIGNS_LOCAL_STATIC=1 uvicorn index:ap
 Then open http://127.0.0.1:8770/login. `tests/test_cloud.py` contains `FakeSupabase`, an
 in-memory stand-in you can wire in for offline UI work.
 
-### 7.3 Deploying
+### 9.3 Deploying
 
 Pushing to `main` deploys automatically (Vercel project root `cloud`, region `bom1`,
 `cloud/vercel.json` holds the rewrite `/api/(.*)` → the function, the daily cron and the
@@ -328,7 +433,7 @@ security headers — the `Permissions-Policy` must allow `camera` and `microphon
 `https://signs.signbridgeco.xyz/api/health` for the version. Full setup of a fresh Vercel +
 Supabase pair, DNS and free-tier limits: [docs/cloud-hosting.md](docs/cloud-hosting.md).
 
-### 7.4 Tools (all take `--key-file <file with the sb_secret key>`; never paste the key in chat or code)
+### 9.4 Tools (all take `--key-file <file with the sb_secret key>`; never paste the key in chat or code)
 
 | Tool | What it does |
 | --- | --- |
@@ -339,7 +444,7 @@ Supabase pair, DNS and free-tier limits: [docs/cloud-hosting.md](docs/cloud-host
 | `cloud/export_motions.py` | write the avatar motion files from the reference examples |
 | `cloud/lexicon/build.py` | regenerate `api/_lexicon.py` and `public/lexicon.json` after editing `words.py` (a test fails if stale) |
 
-### 7.5 Repository layout
+### 9.5 Repository layout
 
 ```text
 cloud/                      the live site
@@ -354,7 +459,7 @@ cloud/                      the live site
                             motions/ (99 recorded signs), lexicon.json
   supabase_setup.sql        table, policies, bucket · vercel.json · requirements.txt
   import_*.py, rename_sign.py, tune.py, export_motions.py   admin tools
-src/personal_signs/         the original laptop engine (section 8)
+src/personal_signs/         the original laptop engine (section 10)
 tests/                      90 offline tests (test_cloud.py covers the cloud API and grammar)
 docs/                       how-it-works, accuracy, languages-and-grammar, cloud-hosting,
                             self-hosting-ubuntu, testing-with-signers, research
@@ -362,7 +467,7 @@ deploy/ubuntu/              installer, systemd units and tunnel config for the l
 samples/                    tiny standalone code samples
 ```
 
-### 7.6 Adding a word to the dictionary
+### 9.6 Adding a word to the dictionary
 
 ```python
 # cloud/lexicon/words.py
@@ -372,7 +477,7 @@ samples/                    tiny standalone code samples
 then `python cloud/lexicon/build.py` and run the tests. Teaching and recognizing signs never
 need this; the dictionary only affects translation, display and suggestions.
 
-## 8. The original laptop engine
+## 10. The original laptop engine
 
 Before the cloud version, the recognizer was a FastAPI server you run on your own machine
 (`src/personal_signs/`). It is still maintained, uses the same features and gate, decodes the
@@ -391,38 +496,92 @@ laptop behind a Cloudflare Tunnel (`deploy/ubuntu/install.sh`,
 [docs/self-hosting-ubuntu.md](docs/self-hosting-ubuntu.md)). Old clips from it can be moved to
 the cloud with `cloud/import_old_signs.py`.
 
-## 9. Limitations and known gaps
+## 11. Limitations and known gaps
 
-- **It recognizes isolated signs**, not fluent signing: live mode needs a short pause between
-  signs, and signs that flow into each other are cut wrongly or merged.
-- **Accuracy depends on the examples.** A sign with three clips from one person works for that
-  person; for teammates it needs their clips too. Visually similar signs (same hand shape,
-  nearby location) are confused most; the gap rule turns them into "Was this X?".
-- **Hands must be visible.** Clips with hands out of frame, very dark pictures or a black
-  camera picture are rejected at teaching time and give "not recognized" otherwise.
-- **The avatar is approximate.** Its motions are recorded joint positions, so finger detail
-  and facial grammar (eyebrows, mouth) are simplified; signs taught by the team have no
-  motion unless one is exported.
-- **Grammar is rule-based** and present tense only; Telugu and Malayalam sentences still need
-  a native speaker's review; the interface text stays English. See
-  [docs/languages-and-grammar.md](docs/languages-and-grammar.md) for the full list.
-- **Voice** needs Chrome/Edge and the internet, and a device voice for the language (Telugu
-  and Malayalam voices are often missing on Windows).
-- **Free-tier hosting:** Supabase pauses after a week without traffic (the daily cron prevents
-  that) and the bucket is 1 GB — about 10 000 small clips; the cloud function has a cold start
-  of a few seconds after idling.
-- **Not validated with Deaf signers at scale.** The numbers above come from a handful of
-  signers and the INCLUDE dataset; a proper study with native ISL users is still to be done.
+Honest list, kept current as the project changes.
 
-## 10. Roadmap
+### Recognition
+
+- **Isolated signs only.** Live mode needs a short pause (≈ 0.3 s) between signs; signs that
+  flow into each other are cut wrongly or merged. Fluent sentence-level signing is future work.
+- **Accuracy depends on the examples.** A sign with three clips from one person works best for
+  that person; for teammates it needs their clips too. Expect about 70–90 % on taught signs
+  (section 8), lower for new signers until they add clips.
+- **Similar signs get confused** (same hand shape, nearby location, differing mainly in a
+  small movement). The gap rule turns most of those into "Was this X?" rather than a wrong
+  match, but not all.
+- **Untaught signs are sometimes accepted** as the nearest taught sign (2.5 % on the reference
+  set, more when the vocabulary is tiny, because there is little to compete with).
+- **Hands must be tracked.** Hands out of frame, overlapping hands, very dark pictures, strong
+  backlight or a covered camera give rejections or "not recognized". Fast finger-only
+  movements can be blurred at webcam frame rates.
+- **Not a fixed-vocabulary neural model.** With many signers and signs, a trained network on
+  a large dataset is usually more accurate across strangers; this project chooses teachability
+  and honesty over peak accuracy (section 4).
+- **2.5-second window / 16 frames.** Very long or very slow signs are cut; teaching captures
+  the first 2.5 s only.
+
+### Data and operations
+
+- **Three clips per sign minimum**, two signs minimum before recognition works at all.
+- **Free-tier hosting:** the database pauses after a week without traffic (the daily cron
+  prevents that), the clip bucket is 1 GB (≈ 10 000 small clips), the function has a cold
+  start of a few seconds after idling, and request bodies are limited to 4.5 MB (clips are
+  capped at 4 MB).
+- **One sign type per name:** a name saved as a custom gesture cannot later become an ISL
+  sign without renaming.
+- **No admin interface:** merging, renaming and bulk imports are command-line tools that need
+  the server key.
+
+### Avatar
+
+- **Approximate signing.** The avatar replays recorded joint positions: finger detail,
+  hand orientation subtleties and facial grammar (eyebrows, mouth) are simplified, and the
+  movement quality depends on how well MediaPipe tracked the reference signer.
+- **Only 99 signs have a motion**; signs taught by the team play as video clips until a
+  motion is exported for them.
+
+### Languages and grammar
+
+- **Present tense only;** no negatives, plurals, past/future or commands in the suggestions.
+- **Hindi defaults to masculine** for *I/you*; feminine agreement comes only from the nouns
+  the dictionary marks feminine. Telugu and Malayalam use neutral/respectful forms.
+- **Dictionary words only** have translations (110 signs, 14 verbs, pronouns); other taught
+  signs appear by their English name until added to `words.py`.
+- **Word matching, not translation:** idioms, long compounds and unlisted spellings are not
+  understood; a few irregular case forms may not strip (type the base word).
+- **Few verbs** in the reference vocabulary, so verb sentences only sign the verb when a
+  teammate has taught it.
+- **Telugu and Malayalam sentences need a native speaker's review**; English, Tamil and Hindi
+  were written with care.
+- **Interface text stays English.**
+- Full list: [docs/languages-and-grammar.md](docs/languages-and-grammar.md).
+
+### Voice and browsers
+
+- Speech recognition works in **Chrome and Edge only**, needs the internet, and is less
+  accurate in the Indian languages than in English — check the words it heard.
+- Speech output needs an installed voice: Windows and Android usually have Hindi and Tamil;
+  **Telugu and Malayalam voices are often missing**, in which case the English sentence is
+  spoken and a note is shown.
+- iOS Safari: camera and avatar work; voice input does not.
+
+### Validation
+
+- **Not validated with Deaf signers at scale.** Numbers come from a handful of signers and
+  the INCLUDE dataset; a study with native ISL users, and a check of the suggested sentences
+  by Deaf and hearing speakers of each language, are still to be done.
+
+## 12. Roadmap
 
 - Record 5+ signers per sign and re-tune the cut-offs with `cloud/tune.py`.
 - A "none of these" model so untaught signs are rejected more reliably.
 - Fluent signing without pauses (sign spotting inside a stream).
 - Facial grammar and finger refinement for the avatar; motions for team-taught signs.
 - Native-speaker review of the Telugu and Malayalam sentences; interface translations.
+- A small admin page for renaming/merging signs.
 
-## 11. Privacy, credits and license
+## 13. Privacy, credits and license
 
 **Privacy.** Clips and features are personal data. In the cloud version they are stored in the
 team's own Supabase project, filed under the account that recorded them; only that account can
