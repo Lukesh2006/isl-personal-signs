@@ -128,7 +128,7 @@ Everything below is live today at https://signs.signbridgeco.xyz.
   in the captions, never guessed.
 - **🎤 voice input** in the chosen language (browser speech recognition).
 - **3D avatar** with face, articulated arms and tapered fingers, driven by **recorded
-  movements of real signers** for 99 signs; signs without a motion play as the teammate's
+  movements of real signers** for all 110 reference signs; signs without a motion play as the teammate's
   own clip (your own clip preferred, otherwise the most typical take). Smooth blending
   between signs, captions above the stage, **🐢 Slow** at half speed.
 - Word chips in your language (English underneath) with a filter as you type; tap to add.
@@ -304,8 +304,9 @@ you continue signing (`cloud/public/js/live.js`).
 
 The avatar (`cloud/public/js/avatar.js`, three.js) is a simple figure with a face, articulated
 arms and tapered fingers. Its movements are **recorded from real signers**: the INCLUDE ISL
-dataset (CC BY 4.0) was run through the same MediaPipe pipeline and, for 99 signs, the most
-typical take was exported to `cloud/public/motions/<sign>.json` (`cloud/export_motions.py`).
+dataset (CC BY 4.0) was run through the same MediaPipe pipeline and, for all 110 signs, the most
+typical take (the DTW medoid of the sign's takes) was exported to `cloud/public/motions/<sign>.json`
+(`cloud/export_motions.py`).
 The avatar replays those joint positions with smoothing and blends from one sign to the next.
 Team signs without a motion file are shown as the teammate's own recorded clip (the person's
 own clip is preferred when they have one, otherwise the most typical clip of that sign).
@@ -456,7 +457,7 @@ cloud/                      the live site
   api/_motion_labels.py     GENERATED list of signs with an avatar motion
   lexicon/words.py          the dictionary (edit this) · lexicon/build.py
   public/                   login.html, index.html, css/, js/ (app, session, features, live, avatar),
-                            motions/ (99 recorded signs), lexicon.json
+                            motions/ (110 recorded signs), lexicon.json
   supabase_setup.sql        table, policies, bucket · vercel.json · requirements.txt
   import_*.py, rename_sign.py, tune.py, export_motions.py   admin tools
 src/personal_signs/         the original laptop engine (section 10)
@@ -538,8 +539,8 @@ Honest list, kept current as the project changes.
 - **Approximate signing.** The avatar replays recorded joint positions: finger detail,
   hand orientation subtleties and facial grammar (eyebrows, mouth) are simplified, and the
   movement quality depends on how well MediaPipe tracked the reference signer.
-- **Only 99 signs have a motion**; signs taught by the team play as video clips until a
-  motion is exported for them.
+- **Only the 110 reference signs have an avatar motion**; signs taught by the team play as video
+  clips until a motion is exported for them.
 
 ### Languages and grammar
 
