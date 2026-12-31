@@ -557,6 +557,28 @@ class CloudApi(unittest.TestCase):
             self.assertEqual(self.client.get("/api/health").json()["ai"], "off")
             self.assertFalse(ai.suggest(["i", "eat", "go"], ["I", "eat", "go"], "en"))
 
+    def test_questions_requests_and_new_pronouns(self):
+        """ISL-Connect words: question words, please-requests, we/they, person subjects, time prefixes."""
+        self.assertEqual(grammar.suggest(["where", "you", "go"])[0]["text"], "Where are you going?")
+        self.assertEqual(grammar.suggest(["where", "you", "go"], "ta")[0]["text"], "நீ எங்கே போகிறாய்?")
+        self.assertEqual(grammar.suggest(["where", "you", "go"], "te")[0]["text"], "నువ్వు ఎక్కడికి వెళ్తున్నావు?")
+        self.assertEqual(grammar.suggest(["what", "you", "eat"], "hi")[0]["text"], "तुम क्या खा रहे हो?")
+        self.assertEqual(grammar.suggest(["what", "time"])[0]["text"], "What is the time?")
+        self.assertEqual(grammar.suggest(["why", "sad"])[0]["text"], "Why are you sad?")
+        self.assertEqual(grammar.suggest(["which", "bus"], "hi")[0]["text"], "कौन सी बस?")
+        self.assertEqual(grammar.suggest(["please", "help"], "ta")[0]["text"], "தயவுசெய்து எனக்கு உதவுங்கள்.")
+        self.assertEqual(grammar.suggest(["please", "help"], "hi")[0]["text"], "कृपया मेरी मदद कीजिए।")
+        self.assertEqual(grammar.suggest(["please", "water"], "ml")[0]["text"], "ദയവായി വെള്ളം തരൂ.")
+        self.assertEqual(grammar.suggest(["please", "door", "open"])[0]["text"], "Please open the door.")
+        self.assertEqual(grammar.suggest(["please", "sit"], "ml")[0]["text"], "ദയവായി ഇരിക്കൂ.")
+        self.assertEqual(grammar.suggest(["we", "school", "go"], "ta")[0]["text"], "நாங்கள் பள்ளிக்கு போகிறோம்.")
+        self.assertEqual(grammar.suggest(["they", "happy"], "hi")[0]["text"], "वे खुश हैं।")
+        self.assertEqual(grammar.suggest(["mother", "cook"])[0]["text"], "My mother is cooking.")  # a person is the subject
+        self.assertEqual(grammar.suggest(["i", "mother", "help"])[0]["text"], "I am helping my mother.")  # ... unless the verb takes one
+        self.assertEqual(grammar.suggest(["today", "i", "market", "go"], "hi")[0]["text"], "आज, मैं बाज़ार जा रहा हूँ।")
+        self.assertEqual(grammar.suggest(["yes", "i", "ready"], "hi")[0]["text"], "हाँ, मैं तैयार हूँ।")
+        self.assertEqual(grammar.suggest(["i", "thirsty"], "ta")[0]["text"], "எனக்கு தாகமாக இருக்கிறது.")
+
     def test_rule_coverage(self):
         self.assertTrue(grammar.covered(["good"]))
         self.assertTrue(grammar.covered(["father", "beautiful", "bedroom", "brown"]))

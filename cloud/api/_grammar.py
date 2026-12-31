@@ -24,12 +24,15 @@ _LANG_INDEX = {code: position for position, code in enumerate(LANGS)}
 # Word types a person can pick when teaching a sign the dictionary does not know.
 POS = ("noun", "verb", "adjective", "pronoun", "greeting", "place", "time", "question")
 
-PEOPLE = {"son", "daughter", "mother", "father", "man", "sister", "wife", "queen", "president", "neighbour", "boy",
+PEOPLE = {"teacher", "student", "doctor", "baby", "husband", "uncle", "aunt", "grandfather", "grandmother", "woman", "police",
+          "son", "daughter", "mother", "father", "man", "sister", "wife", "queen", "president", "neighbour", "boy",
           "girl", "child", "adult", "friend", "crowd", "reporter"}
-FEMININE = {"daughter", "mother", "sister", "wife", "queen", "girl", "she"}
+FEMININE = {"daughter", "mother", "sister", "wife", "queen", "girl", "she", "aunt", "grandmother", "woman"}
 # Hindi nouns that take feminine adjective endings (-ी instead of -ा).
 HI_FEMININE = FEMININE | {"bus", "car", "bicycle", "fish", "bird", "cow", "medicine", "pocket", "dress", "key", "ring",
-                          "pencil", "death", "location", "pant", "t-shirt"}  # by the Hindi word used in the lexicon
+                          "pencil", "death", "location", "pant", "t-shirt",
+                          "tea", "bread", "book", "chair", "window", "clock", "shop", "kitchen", "road", "rain", "ball", "picture",
+                          "shirt", "hat", "light", "fire", "cat", "police", "pen", "movie"}  # by the Hindi word used in the lexicon
 MOTION_VERBS = {"go", "come"}
 
 
@@ -225,16 +228,18 @@ def sign_order(parts: list[dict]) -> list[dict]:
 # Building sentences ------------------------------------------------------------------------------
 
 _BE = {
-    "en": {"1s": "am", "2s": "are", "3m": "is", "3f": "is", "3n": "is", "3h": "is", "2p": "are"},
+    "en": {"1s": "am", "2s": "are", "3m": "is", "3f": "is", "3n": "is", "3h": "is", "2p": "are", "1p": "are", "3p": "are"},
     "ta": {"1s": "இருக்கிறேன்", "2s": "இருக்கிறாய்", "3m": "இருக்கிறான்", "3f": "இருக்கிறாள்", "3n": "இருக்கிறது",
-           "3h": "இருக்கிறார்", "2p": "இருக்கிறீர்கள்"},
-    "hi": {"1s": "हूँ", "2s": "हो", "3m": "है", "3f": "है", "3n": "है", "3h": "हैं", "2p": "हैं"},
-    "te": {"1s": "ఉన్నాను", "2s": "ఉన్నావు", "3m": "ఉన్నాడు", "3f": "ఉంది", "3n": "ఉంది", "3h": "ఉన్నారు", "2p": "ఉన్నారు"},
-    "ml": {"1s": "ആണ്", "2s": "ആണ്", "3m": "ആണ്", "3f": "ആണ്", "3n": "ആണ്", "3h": "ആണ്", "2p": "ആണ്"},
+           "3h": "இருக்கிறார்", "2p": "இருக்கிறீர்கள்", "1p": "இருக்கிறோம்", "3p": "இருக்கிறார்கள்"},
+    "hi": {"1s": "हूँ", "2s": "हो", "3m": "है", "3f": "है", "3n": "है", "3h": "हैं", "2p": "हैं", "1p": "हैं", "3p": "हैं"},
+    "te": {"1s": "ఉన్నాను", "2s": "ఉన్నావు", "3m": "ఉన్నాడు", "3f": "ఉంది", "3n": "ఉంది", "3h": "ఉన్నారు", "2p": "ఉన్నారు",
+           "1p": "ఉన్నాము", "3p": "ఉన్నారు"},
+    "ml": {"1s": "ആണ്", "2s": "ആണ്", "3m": "ആണ്", "3f": "ആണ്", "3n": "ആണ്", "3h": "ആണ്", "2p": "ആണ്", "1p": "ആണ്", "3p": "ആണ്"},
 }
-_TA_VERB_END = {"1s": "ேன்", "2s": "ாய்", "3m": "ான்", "3f": "ாள்", "3n": "து", "3h": "ார்", "2p": "ீர்கள்"}
-_HI_PROGRESSIVE = {"1s": "रहा हूँ", "2s": "रहे हो", "3m": "रहा है", "3f": "रही है", "3n": "रहा है", "3h": "रहे हैं", "2p": "रहे हैं"}
-_TE_VERB_END = {"1s": "ాను", "2s": "ావు", "3m": "ాడు", "3h": "ారు", "2p": "ారు"}
+_TA_VERB_END = {"1s": "ேன்", "2s": "ாய்", "3m": "ான்", "3f": "ாள்", "3n": "து", "3h": "ார்", "2p": "ீர்கள்", "1p": "ோம்", "3p": "ார்கள்"}
+_HI_PROGRESSIVE = {"1s": "रहा हूँ", "2s": "रहे हो", "3m": "रहा है", "3f": "रही है", "3n": "रहा है", "3h": "रहे हैं", "2p": "रहे हैं",
+                   "1p": "रहे हैं", "3p": "रहे हैं"}
+_TE_VERB_END = {"1s": "ాను", "2s": "ావు", "3m": "ాడు", "3h": "ారు", "2p": "ారు", "1p": "ాము", "3p": "ారు"}
 
 _WORDS = {  # small function words the patterns need
     "very": {"en": "very", "ta": "மிகவும்", "hi": "बहुत", "te": "చాలా", "ml": "വളരെ"},
@@ -244,6 +249,9 @@ _WORDS = {  # small function words the patterns need
     "this_person": {"en": "this", "ta": "இவர்", "hi": "यह", "te": "ఈయన", "ml": "ഇത്"},
     "where": {"en": "where", "ta": "எங்கே", "hi": "कहाँ", "te": "ఎక్కడ", "ml": "എവിടെ"},
     "what": {"en": "what", "ta": "என்ன", "hi": "क्या", "te": "ఏమి", "ml": "എന്ത്"},
+    "which": {"en": "which", "ta": "எந்த", "hi": "कौन सा", "te": "ఏ", "ml": "ഏത്"},
+    "why": {"en": "why", "ta": "ஏன்", "hi": "क्यों", "te": "ఎందుకు", "ml": "എന്തുകൊണ്ട്"},
+    "please": {"en": "please", "ta": "தயவுசெய்து", "hi": "कृपया", "te": "దయచేసి", "ml": "ദയവായി"},
     "and": {"en": "and", "ta": "மற்றும்", "hi": "और", "te": "మరియు", "ml": "ഒപ്പം"},
 }
 
@@ -253,26 +261,45 @@ _TA_PREDICATE = {"good": "நன்றாக", "bad": "மோசமாக", "hap
                  "new": "புதிதாக", "old": "பழையதாக", "young": "இளமையாக", "poor": "ஏழையாக", "tight": "இறுக்கமாக",
                  "low": "தாழ்வாக", "shallow": "ஆழமற்றதாக", "alive": "உயிருடன்", "famous": "பிரபலமாக", "long": "நீளமாக",
                  "wide": "அகலமாக", "narrow": "குறுகலாக", "slow": "மெதுவாக", "dry": "உலர்ந்ததாக", "healthy": "ஆரோக்கியமாக",
-                 "warm": "வெதுவெதுப்பாக"}
-_TA_FEELING = {"sick": "உடம்பு சரியில்லை", "cold": "குளிர்கிறது"}  # "{dative} ..."
-_HI_FEELING = {"cold": "ठंड लग रही है", "warm": "गर्मी लग रही है"}
+                 "warm": "வெதுவெதுப்பாக",
+                 "sad": "சோகமாக", "big": "பெரியதாக", "small": "சிறியதாக", "hot": "சூடாக", "fast": "வேகமாக", "easy": "எளிதாக",
+                 "hard": "கடினமாக", "cheap": "மலிவாக", "expensive": "விலை அதிகமாக", "rich": "பணக்காரராக", "nice": "நன்றாக",
+                 "fine": "நன்றாக", "ready": "தயாராக", "tall": "உயரமாக", "short": "குட்டையாக", "fat": "குண்டாக", "thin": "ஒல்லியாக",
+                 "heavy": "கனமாக", "dark": "இருட்டாக", "quiet": "அமைதியாக", "wet": "ஈரமாக", "better": "சிறப்பாக",
+                 "same": "ஒரே மாதிரியாக", "deaf": "காது கேளாதவராக", "little": "சிறியதாக", "all": "எல்லாமாக"}
+_TA_FEELING = {"sick": "உடம்பு சரியில்லை", "cold": "குளிர்கிறது", "thirsty": "தாகமாக இருக்கிறது", "pain": "வலிக்கிறது",
+               "fear": "பயமாக இருக்கிறது"}  # "{dative} ..."
+_HI_FEELING = {"cold": "ठंड लग रही है", "warm": "गर्मी लग रही है", "thirsty": "प्यास लगी है", "pain": "दर्द हो रहा है",
+               "fear": "डर लग रहा है"}
 _TE_PREDICATE = {"beautiful": "అందంగా", "long": "పొడవుగా", "wide": "వెడల్పుగా", "narrow": "ఇరుకుగా", "old": "పాతగా",
                  "poor": "పేదగా", "low": "తక్కువగా", "shallow": "లోతు తక్కువగా", "dry": "పొడిగా", "alive": "బ్రతికే",
-                 "famous": "ప్రసిద్ధిగా", "bad": "చెడ్డగా", "young": "చిన్నగా"}
-_TE_GOOD = {"1s": "బాగున్నాను", "2s": "బాగున్నావు", "3m": "బాగున్నాడు", "3f": "బాగుంది", "3n": "బాగుంది", "3h": "బాగున్నారు", "2p": "బాగున్నారు"}
-_TE_FEELING = {"cold": "చలిగా ఉంది", "warm": "వేడిగా ఉంది", "sick": "ఆరోగ్యం బాగాలేదు"}
+                 "famous": "ప్రసిద్ధిగా", "bad": "చెడ్డగా", "young": "చిన్నగా",
+                 "sad": "బాధగా", "big": "పెద్దగా", "small": "చిన్నగా", "hot": "వేడిగా", "easy": "సులభంగా", "hard": "కష్టంగా",
+                 "cheap": "చౌకగా", "expensive": "ఖరీదుగా", "rich": "ధనవంతుడిగా", "nice": "బాగా", "fine": "బాగా",
+                 "ready": "సిద్ధంగా", "tall": "పొడవుగా", "short": "పొట్టిగా", "fat": "లావుగా", "heavy": "బరువుగా",
+                 "dark": "చీకటిగా", "quiet": "నిశ్శబ్దంగా", "wet": "తడిగా", "better": "మెరుగ్గా", "same": "అదే",
+                 "deaf": "బధిరుడిగా"}
+_TE_GOOD = {"1s": "బాగున్నాను", "2s": "బాగున్నావు", "3m": "బాగున్నాడు", "3f": "బాగుంది", "3n": "బాగుంది", "3h": "బాగున్నారు", "2p": "బాగున్నారు",
+            "1p": "బాగున్నాము", "3p": "బాగున్నారు"}
+_TE_FEELING = {"cold": "చలిగా ఉంది", "warm": "వేడిగా ఉంది", "sick": "ఆరోగ్యం బాగాలేదు", "thirsty": "దాహంగా ఉంది",
+               "pain": "నొప్పిగా ఉంది", "fear": "భయంగా ఉంది"}
 _ML_FEELING = {"good": "സുഖമാണ്", "happy": "സന്തോഷമാണ്", "pleased": "സന്തോഷമാണ്", "sick": "അസുഖമാണ്", "cold": "തണുക്കുന്നു",
-               "warm": "ചൂടാണ്", "healthy": "ആരോഗ്യമുണ്ട്"}
+               "warm": "ചൂടാണ്", "healthy": "ആരോഗ്യമുണ്ട്", "thirsty": "ദാഹിക്കുന്നു", "pain": "വേദനിക്കുന്നു", "fear": "പേടിയാണ്",
+               "sad": "സങ്കടമാണ്"}
 _ML_PREDICATE = {"alive": "ജീവനോടെയുണ്ട്"}
 
 # Places: "to X" and "at X" (irregular forms; the rest follow the rules in _place_form).
 _PLACE_EN = {"house": ("home", "at home"), "school": ("to school", "at school"), "india": ("to India", "in India"),
-             "city": ("to the city", "in the city"), "bedroom": ("to the bedroom", "in the bedroom")}
+             "city": ("to the city", "in the city"), "bedroom": ("to the bedroom", "in the bedroom"),
+             "kitchen": ("to the kitchen", "in the kitchen"), "bathroom": ("to the bathroom", "in the bathroom"),
+             "garden": ("to the garden", "in the garden"), "library": ("to the library", "in the library"),
+             "town": ("to town", "in town"), "road": ("to the road", "on the road")}
 _PLACE_TA = {"house": ("வீட்டுக்கு", "வீட்டில்")}
 _PLACE_HI = {"house": ("घर", "घर पर")}
 _PLACE_TE = {"house": ("ఇంటికి", "ఇంట్లో")}
 _PLACE_ML = {"house": ("വീട്ടിലേക്ക്", "വീട്ടിൽ")}
-_NO_ARTICLE = {"shoes", "clothing", "medicine", "transportation", "india"}
+_NO_ARTICLE = {"shoes", "clothing", "medicine", "transportation", "india", "water", "food", "tea", "bread", "salt", "oil",
+               "music", "rain", "lunch", "fire", "light", "paper"}
 
 _GREETINGS = {
     "hello": [("Hello!", "வணக்கம்!", "नमस्ते!", "నమస్కారం!", "നമസ്കാരം!"),
@@ -287,6 +314,9 @@ _GREETINGS = {
     "good_evening": [("Good evening!", "மாலை வணக்கம்!", "शुभ संध्या!", "శుభ సాయంత్రం!", "ശുഭ സായാഹ്നം!")],
     "good_night": [("Good night!", "இனிய இரவு!", "शुभ रात्रि!", "శుభ రాత్రి!", "ശുഭ രാത്രി!"),
                    ("Good night, sleep well.", "இனிய இரவு, நன்றாக தூங்குங்கள்.", "शुभ रात्रि, अच्छे से सोना।", "శుభ రాత్రి, బాగా నిద్రపోండి.", "ശുഭ രാത്രി, നന്നായി ഉറങ്ങൂ.")],
+    "yes": [("Yes.", "ஆம்.", "हाँ।", "అవును.", "അതെ.")],
+    "no": [("No.", "இல்லை.", "नहीं।", "కాదు.", "അല്ല.")],
+    "please": [("Please.", "தயவுசெய்து.", "कृपया।", "దయచేసి.", "ദയവായി.")],
     "thank_you": [("Thank you!", "நன்றி!", "धन्यवाद!", "ధన్యవాదాలు!", "നന്ദി!"),
                   ("Thank you very much.", "மிக்க நன்றி.", "बहुत धन्यवाद।", "చాలా ధన్యవాదాలు.", "വളരെ നന്ദി."),
                   ("Thank you for your help.", "உங்கள் உதவிக்கு நன்றி.", "आपकी मदद के लिए धन्यवाद।", "మీ సహాయానికి ధన్యవాదాలు.", "നിങ്ങളുടെ സഹായത്തിന് നന്ദി.")],
@@ -306,6 +336,25 @@ _TIME_PREFIX = {
     "month": ("Next month", "அடுத்த மாதம்", "अगले महीने", "వచ్చే నెల", "അടുത്ത മാസം"),
     "hour": ("In one hour", "ஒரு மணி நேரத்தில்", "एक घंटे में", "ఒక గంటలో", "ഒരു മണിക്കൂറിൽ"),
     "minute": ("In one minute", "ஒரு நிமிடத்தில்", "एक मिनट में", "ఒక నిమిషంలో", "ഒരു മിനിറ്റിൽ"),
+    "today": ("Today", "இன்று", "आज", "ఈరోజు", "ഇന്ന്"),
+    "tomorrow": ("Tomorrow", "நாளை", "कल", "రేపు", "നാളെ"),
+    "yesterday": ("Yesterday", "நேற்று", "कल", "నిన్న", "ഇന്നലെ"),
+    "tonight": ("Tonight", "இன்று இரவு", "आज रात", "ఈ రాత్రి", "ഇന്ന് രാത്രി"),
+    "morning": ("In the morning", "காலையில்", "सुबह", "ఉదయం", "രാവിലെ"),
+    "evening": ("In the evening", "மாலையில்", "शाम को", "సాయంత్రం", "വൈകുന്നേരം"),
+    "night": ("At night", "இரவில்", "रात को", "రాత్రి", "രാത്രി"),
+    "noon": ("At noon", "மதியம்", "दोपहर को", "మధ్యాహ్నం", "ഉച്ചയ്ക്ക്"),
+    "monday": ("On Monday", "திங்கள் அன்று", "सोमवार को", "సోమవారం", "തിങ്കളാഴ്ച"),
+    "tuesday": ("On Tuesday", "செவ்வாய் அன்று", "मंगलवार को", "మంగళవారం", "ചൊവ്വാഴ്ച"),
+    "wednesday": ("On Wednesday", "புதன் அன்று", "बुधवार को", "బుధవారం", "ബുധനാഴ്ച"),
+    "saturday": ("On Saturday", "சனி அன்று", "शनिवार को", "శనివారం", "ശനിയാഴ്ച"),
+    "sunday": ("On Sunday", "ஞாயிறு அன்று", "रविवार को", "ఆదివారం", "ഞായറാഴ്ച"),
+    "birthday": ("On my birthday", "என் பிறந்தநாளில்", "मेरे जन्मदिन पर", "నా పుట్టినరోజున", "എന്റെ ജന്മദിനത്തിൽ"),
+    "holiday": ("On the holiday", "விடுமுறையில்", "छुट्टी में", "సెలవు రోజున", "അവധി ദിവസം"),
+    "before": ("Before that", "அதற்கு முன்பு", "उससे पहले", "దానికి ముందు", "അതിന് മുമ്പ്"),
+    "after": ("After that", "அதற்குப் பிறகு", "उसके बाद", "ఆ తర్వాత", "അതിന് ശേഷം"),
+    "next": ("Next", "அடுத்து", "अगली बार", "తర్వాత", "അടുത്തത്"),
+    "soon": ("Soon", "விரைவில்", "जल्दी", "త్వరలో", "ഉടൻ"),
 }
 
 
@@ -372,7 +421,7 @@ def _verb(verb: str, lang: str, person: str) -> str:
             return f"{_BE['en'][person]} {_english_ing(base)}"
         return base
     if entry.get("dative"):
-        return entry[lang] if lang != "en" else (entry["en"] if person in ("1s", "2s", "2p") else _english_s(entry["en"]))
+        return entry[lang] if lang != "en" else (entry["en"] if person in ("1s", "2s", "2p", "1p", "3p") else _english_s(entry["en"]))
     if lang == "en":
         return f"{_BE['en'][person]} {_english_ing(entry['en'])}"
     if lang == "ta":
@@ -687,6 +736,128 @@ def _after_comma(sentence: str, lang: str) -> str:
     return sentence[0].lower() + sentence[1:]
 
 
+PERSON_OBJECT_VERBS = {"help", "see", "like", "want", "call", "find", "catch", "touch", "give", "marry", "join", "wait"}
+_QUESTION_WORDS = ("what", "where", "which", "why")
+_TE_IMPERATIVE = {"go": "వెళ్ళండి", "come": "రండి", "eat": "తినండి", "drink": "తాగండి", "see": "చూడండి", "give": "ఇవ్వండి",
+                  "help": "సహాయం చేయండి", "sleep": "నిద్రపోండి", "work": "పని చేయండి", "study": "చదవండి", "play": "ఆడండి",
+                  "buy": "కొనండి", "sit": "కూర్చోండి", "walk": "నడవండి", "cook": "వండండి", "wait": "వేచి ఉండండి",
+                  "open": "తెరవండి", "close": "మూయండి", "clean": "శుభ్రం చేయండి", "call": "పిలవండి", "dance": "డాన్స్ చేయండి",
+                  "swim": "ఈదండి", "catch": "పట్టుకోండి", "find": "కనుగొనండి", "touch": "తాకండి", "travel": "ప్రయాణం చేయండి",
+                  "finish": "ముగించండి", "stay": "ఉండండి", "change": "మార్చండి", "exercise": "వ్యాయామం చేయండి", "join": "చేరండి",
+                  "marry": "పెళ్లి చేసుకోండి", "bathe": "స్నానం చేయండి", "wash_hands": "చేతులు కడగండి", "wash_face": "ముఖం కడగండి"}
+_HI_IRREGULAR_IMPERATIVE = {"कर": "कीजिए", "दे": "दीजिए", "ले": "लीजिए", "पी": "पीजिए", "हो": "होइए"}
+
+
+def _english_be_front(sentence: str) -> str:
+    """'my mother is cooking' -> 'is my mother cooking' (for a question word in front)."""
+    words = sentence.split(" ")
+    for index, word in enumerate(words):
+        if word in ("am", "is", "are") and index > 0:
+            moved = [w if w == "I" else w.lower() for w in words[:index]]
+            return " ".join([word] + moved + words[index + 1:])
+    return sentence
+
+
+def _question_sentence(lang: str, question: str, pronoun: str | None, verb: str | None, noun: str | None,
+                       place: str | None, adjective: str | None) -> str:
+    """'where you go' -> 'Where are you going?', 'what time' -> 'What is the time?', 'why sad' -> 'Why are you sad?'."""
+    word = _w(question, lang)
+    if question == "where" and verb in MOTION_VERBS:
+        word = {"te": "ఎక్కడికి", "ml": "എവിടേക്ക്"}.get(lang, word)
+    if verb:
+        subject = pronoun or "you"
+        obj = None if question == "what" else noun
+        where = None if question == "where" else place
+        if lang == "en":
+            clause = _clause("en", subject, verb, obj, where, None)
+            return _finish(f"{word} {_english_be_front(clause)}", "en", question=True)
+        who, person, _kind = _subject(subject, lang, verb)
+        object_word = _object_form(obj, lang, verb, possessive=subject if obj in PEOPLE else None) if obj else ""
+        place_word = _place_form(where, lang, "to" if verb in MOTION_VERBS else "at") if where else ""
+        parts = [who, word, object_word, place_word, _verb(verb, lang, person)]
+        return _finish(" ".join(part for part in parts if part), lang, question=True)
+    if adjective:
+        subject = pronoun or "you"
+        kind = "pronoun" if subject in PRONOUNS else word_type(subject)
+        sentence = _predicate(adjective, lang, subject, kind)
+        if lang == "en":
+            return _finish(f"{word} {_english_be_front(sentence)}", "en", question=True)
+        first, _space, rest = sentence.partition(" ")
+        return _finish(f"{first} {word} {rest}", lang, question=True)
+    thing = noun or place
+    if not thing:
+        return ""
+    if question == "where":
+        return _finish(_where(lang, thing), lang, question=True)
+    shown = display(thing, lang)
+    if question == "what":
+        the = ("my " if thing in PEOPLE else "" if thing in _NO_ARTICLE else "the ") + display(thing, "en")
+        forms = {"en": f"What is {the}", "ta": f"{shown} என்ன",
+                 "hi": f"{shown} क्या है", "te": f"{shown} ఏమిటి", "ml": f"{shown} എന്താണ്"}
+        return _finish(forms[lang], lang, question=True)
+    if question == "which":
+        which = "कौन सी" if (lang == "hi" and thing in HI_FEMININE) else word
+        return _finish(f"{which} {shown}", lang, question=True)
+    return ""
+
+
+def _ta_imperative(stem: str) -> str:
+    """'போகிற' -> 'போங்கள்', 'படிக்கிற' -> 'படியுங்கள்', 'செய்கிற' -> 'செய்யுங்கள்' (polite imperative)."""
+    base = stem[:-3] if stem.endswith("கிற") else stem
+    if base.endswith("க்"):
+        base = base[:-2]
+    if base.endswith("ய்"):
+        return base + "யுங்கள்"
+    if base.endswith("\u0bcd"):
+        return base[:-1] + "ுங்கள்"
+    if base[-1] in "ிீைே":
+        return base + "யுங்கள்"
+    return base + "ங்கள்"
+
+
+def _hi_imperative(stem: str) -> str:
+    """'मदद कर' -> 'मदद कीजिए', 'जा' -> 'जाइए', 'बैठ' -> 'बैठिए' (polite imperative)."""
+    head, _space, last = stem.rpartition(" ")
+    if last in _HI_IRREGULAR_IMPERATIVE:
+        form = _HI_IRREGULAR_IMPERATIVE[last]
+    elif last[-1] in "ािीुूेैोौ":
+        form = last + "इए"
+    else:
+        form = last + "िए"
+    return f"{head} {form}".strip()
+
+
+def _ml_imperative(form: str) -> str:
+    """'സഹായിക്കുന്നു' -> 'സഹായിക്കൂ'."""
+    return form[:-5] + "ൂ" if form.endswith("ുന്നു") else form
+
+
+def _please_sentence(lang: str, verb: str | None, noun: str | None, place: str | None) -> str:
+    """'please help' -> 'Please help me.', 'please water' -> 'Please give me water.', 'please door open' -> 'Please open the door.'."""
+    please = _w("please", lang)
+    if verb and verb in VERBS and not _is_dative(verb):
+        entry = VERBS[verb]
+        me = {"en": "me", "ta": "எனக்கு", "hi": "मेरी", "te": "నాకు", "ml": "എന്നെ"}[lang] if verb == "help" else ""
+        if lang == "en" and noun and not me:
+            object_word = ("the " if noun not in _NO_ARTICLE and noun not in PEOPLE else "my " if noun in PEOPLE else "") + display(noun, "en")
+        else:
+            object_word = me or (_object_form(noun, lang, verb) if noun else "")
+        place_word = _place_form(place, lang, "to" if verb in MOTION_VERBS else "at") if place else ""
+        if lang == "en":
+            words = [please, entry["en"], object_word, place_word]
+        else:
+            imperative = {"ta": lambda: _ta_imperative(entry["ta"]), "hi": lambda: _hi_imperative(entry["hi"]),
+                          "te": lambda: _TE_IMPERATIVE.get(verb, entry["te"]), "ml": lambda: _ml_imperative(entry["ml"])}[lang]()
+            words = [please, object_word, place_word, imperative]
+        return _finish(" ".join(word for word in words if word), lang)
+    if noun and not verb:
+        shown = _object_form(noun, lang, "give")
+        forms = {"en": f"Please give me {shown}", "ta": f"தயவுசெய்து {shown} கொடுங்கள்", "hi": f"कृपया {shown} दीजिए",
+                 "te": f"దయచేసి {shown} ఇవ్వండి", "ml": f"ദയവായി {shown} തരൂ"}
+        return _finish(forms[lang], lang)
+    return ""
+
+
 def _roles(items: list[tuple[str, str]]) -> dict:
     roles = {"pronoun": None, "verb": None, "adjective": None, "place": None, "nouns": [], "extra": []}
     for label, kind in items:
@@ -943,6 +1114,13 @@ def _chunk_sentences(items: list[tuple[str, str]], lang: str) -> list[tuple[str,
         return make("en"), make(lang)
 
     out: list[tuple[str, str]] = []
+    question = next((label for label, kind in items if kind == "question" and label in _QUESTION_WORDS), None)
+    if verb and pronoun is None and noun in PEOPLE and verb not in PERSON_OBJECT_VERBS:
+        pronoun, noun = noun, None  # "mother cook": my mother is cooking (not: I am cooking my mother)
+    if question:
+        asked = both(lambda code: _question_sentence(code, question, pronoun, verb, noun, place, adjective))
+        if asked[0]:
+            out.append(asked)
     if verb:
         out.append(both(lambda code: _finish(_clause(code, pronoun, verb, noun, place, adjective), code)))
         if not noun and not place and not adjective:
@@ -1037,7 +1215,15 @@ def suggest(labels: list[str], lang: str = "en", pos: dict[str, str] | None = No
     rest = [(label, kind) for label, kind in items if kind not in ("greeting", "time")]
 
     sentences: list[tuple[str, str]] = []
-    if rest and len(rest) <= 7 and not any(kind == "verb" for _label, kind in rest):
+    if "please" in greetings and rest and len(rest) <= 3:
+        roles = _roles(rest)
+        if roles["pronoun"] is None and (roles["verb"] or roles["nouns"]):
+            request = (_please_sentence("en", roles["verb"], roles["nouns"][0] if roles["nouns"] else None, roles["place"]),
+                       _please_sentence(lang, roles["verb"], roles["nouns"][0] if roles["nouns"] else None, roles["place"]))
+            if request[0]:
+                sentences.append(request)
+                greetings = [label for label in greetings if label != "please"]
+    if rest and len(rest) <= 7 and not any(kind == "verb" for _label, kind in rest) and not sentences:
         sentences.extend(_noun_phrase_sentences(rest, lang))
     if rest and not sentences:
         chunks = [rest[index:index + 3] for index in range(0, len(rest), 3)]
@@ -1057,7 +1243,7 @@ def suggest(labels: list[str], lang: str = "en", pos: dict[str, str] | None = No
             sentences.extend((phrase[0], phrase[_LANG_INDEX[lang]]) for phrase in _TIME_PHRASES.get(label, [(display(label, "en"), display(label, lang))]))
     for label in reversed(greetings):
         phrases = _GREETINGS.get(label) or [(display(label, "en") + "!",) * 5]
-        hello_en, hello_lang = phrases[0][0].rstrip("!.?"), phrases[0][_LANG_INDEX[lang]].rstrip("!.?")
+        hello_en, hello_lang = phrases[0][0].rstrip("!.?"), phrases[0][_LANG_INDEX[lang]].rstrip("!.?।")
         if sentences:
             sentences = [(f"{hello_en}, {_after_comma(en, 'en')}", f"{hello_lang}, {_after_comma(other, lang)}")
                          for en, other in sentences]

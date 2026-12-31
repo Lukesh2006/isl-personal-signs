@@ -163,11 +163,15 @@ def extract(args) -> None:
 
 # Upload --------------------------------------------------------------------------
 
-def load_features(out: Path) -> dict[str, list[dict]]:
+def load_features(out: Path, only_source: str | None = None) -> dict[str, list[dict]]:
+    """Good examples per sign; `only_source` keeps one dataset's folders (the _label.json "source")."""
     signs: dict[str, list[dict]] = {}
     for sign_dir in sorted(p for p in out.iterdir() if p.is_dir()):
         meta = json.loads((sign_dir / "_label.json").read_text("utf-8")) if (sign_dir / "_label.json").exists() else {}
         label = meta.get("label") or sign_dir.name
+        dataset = meta.get("source") or "INCLUDE"
+        if only_source and dataset != only_source:
+            continue
         for record_path in sorted(p for p in sign_dir.glob("*.json") if not p.name.startswith("_")):
             record = json.loads(record_path.read_text("utf-8"))
             if not record.get("ok"):
@@ -175,7 +179,8 @@ def load_features(out: Path) -> dict[str, list[dict]]:
             signs.setdefault(label, []).append({"label": label, "kind": meta.get("kind") or core.DEFAULT_KIND,
                                                 "frames": np.asarray(record["sequence"], dtype=np.float32),
                                                 "aspect": record.get("aspect"), "video": record.get("video"),
-                                                "signals": record.get("signals"), "stem": record_path.stem, "owner": "include"})
+                                                "signals": record.get("signals"), "stem": record_path.stem, "owner": "include",
+                                                "source": dataset, "licence": meta.get("licence") or "CC-BY-4.0"})
     return signs
 
 
@@ -229,7 +234,7 @@ def ensure_account(email: str, name: str):
 def upload(args) -> None:
     import _supabase as store
 
-    signs = load_features(Path(args.features))
+    signs = load_features(Path(args.features), getattr(args, "only_source", None))
     total = sum(len(v) for v in signs.values())
     print(f"{len(signs)} signs, {total} good examples to consider")
     root = Path(args.root) if args.root else None
@@ -252,7 +257,7 @@ def upload(args) -> None:
     for label, items in signs.items():
         ordered = typical_order(items)
         for rank, item in enumerate(ordered):
-            source = "INCLUDE/" + (item["video"] or item["stem"])
+            source = f"{item['source']}/" + (item["video"] or item["stem"])
             if source in done:
                 skipped += 1
                 continue
@@ -260,7 +265,7 @@ def upload(args) -> None:
             if rank < args.clips_per_sign and ffmpeg and root and item["video"]:
                 clip = small_clip(root / item["video"], ffmpeg) or b""
             gate = {"decision": "accepted", "reasons": [], "checks": item["signals"], "imported_from": source,
-                    "aspect": item["aspect"], "source": "INCLUDE", "licence": "CC-BY-4.0", "typical_rank": rank}
+                    "aspect": item["aspect"], "source": item["source"], "licence": item["licence"], "typical_rank": rank}
             frames = [[round(float(v), 5) for v in row] for row in item["frames"].tolist()]
             store.create_example(user, label, item["kind"], frames, gate, clip, "video/mp4")
             added += 1
