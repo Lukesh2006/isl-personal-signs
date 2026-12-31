@@ -874,10 +874,13 @@ def _phrase_roles(items: list[tuple[str, str]]) -> dict | None:
                 return None
         else:
             return None
-    if not heads:
+    if not heads or len(heads) > 2:  # three or more nouns in a row are a list ("bus, car and boat"), not one phrase
         return None
-    if (pronoun is None and person is None) and len(heads) < 2 and not (attributes and predicate):
-        return None  # the simpler patterns in _chunk_sentences cover these
+    owned = pronoun is not None or person is not None
+    if not owned and not attributes and not predicate:
+        return None  # plain nouns: "This is a bus" / "bus and car" come from the simpler patterns
+    if not owned and len(heads) == 1 and not (attributes and predicate):
+        return None  # "bus good", "beautiful bedroom": the simpler patterns cover these
     return {"pronoun": pronoun, "person": person, "attributes": attributes, "heads": heads, "predicate": predicate}
 
 
@@ -998,6 +1001,27 @@ def _chunk_sentences(items: list[tuple[str, str]], lang: str) -> list[tuple[str,
     return out
 
 
+def _items(labels: list[str], pos: dict[str, str] | None) -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    for label in labels:
+        if label and (not items or items[-1][0] != label):  # the same sign twice in a row counts once
+            items.append((label, word_type(label, (pos or {}).get(label))))
+    return items
+
+
+def covered(labels: list[str], pos: dict[str, str] | None = None) -> bool:
+    """True when the rules build one sentence for the whole run; False when suggest() would join chunks of three."""
+    rest = [(label, kind) for label, kind in _items(labels, pos) if kind not in ("greeting", "time")]
+    if not rest:
+        return True
+    verbs = [label for label, kind in rest if kind == "verb"]
+    if len(verbs) > 1 or len(rest) > 7:
+        return False
+    if not verbs and _phrase_roles(rest) is not None:
+        return True
+    return len(rest) <= 3
+
+
 def suggest(labels: list[str], lang: str = "en", pos: dict[str, str] | None = None, limit: int = 4) -> list[dict]:
     """Sentences a person may mean by these signs, most likely first.
 
@@ -1005,11 +1029,7 @@ def suggest(labels: list[str], lang: str = "en", pos: dict[str, str] | None = No
     Only a suggestion: the recognized signs themselves are never changed.
     """
     lang = lang if lang in LANGUAGES else "en"
-    pos = pos or {}
-    items: list[tuple[str, str]] = []
-    for label in labels:
-        if label and (not items or items[-1][0] != label):  # the same sign twice in a row counts once
-            items.append((label, word_type(label, pos.get(label))))
+    items = _items(labels, pos)
     if not items:
         return []
     greetings = [label for label, kind in items if kind == "greeting"]

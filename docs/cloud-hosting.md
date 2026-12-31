@@ -68,6 +68,8 @@ and delete everything. It only goes into Vercel's settings.
    | `SUPABASE_PUBLISHABLE_KEY` | the publishable key (public, sent to browsers) |
    | `SUPABASE_SECRET_KEY` | the secret key (server only) |
    | `CRON_SECRET` | optional: any long random text |
+| `GEMINI_API_KEY` | optional: a Google AI Studio key; AI sentences where the grammar rules give up (`cloud/api/_ai.py`). Only the sign words and the language code are sent. |
+| `GEMINI_MODEL` | optional: a model name; otherwise the newest Flash-Lite/Flash model of the key is used |
 
 4. Deploy, then open `https://<project>.vercel.app/api/health` – it should say `"status": "ok"`.
 

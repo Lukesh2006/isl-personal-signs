@@ -10,6 +10,8 @@ Environment (set in Vercel):
   SUPABASE_PUBLISHABLE_KEY   the public key (sb_publishable_... or the older "anon" key)
   SUPABASE_SECRET_KEY        the server-only key (sb_secret_... or the older "service_role" key)
   CRON_SECRET                optional: Vercel sends it with the daily keep-alive call
+GEMINI_API_KEY             optional: AI sentences where the grammar rules give up (see _ai.py)
+GEMINI_MODEL               optional: a model name; otherwise a Flash model is picked automatically
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile  # no
 from pydantic import BaseModel  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
 
+import _ai as ai  # noqa: E402
 import _core as core  # noqa: E402
 import _grammar as grammar  # noqa: E402
 import _supabase as store  # noqa: E402
@@ -84,7 +87,7 @@ async def _user(authorization: str | None) -> dict:
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "version": VERSION}
+    return {"status": "ok", "version": VERSION, "ai": "gemini" if ai.enabled() else "off"}
 
 
 @app.get("/api/config")
@@ -307,11 +310,20 @@ def _phrase(labels: list[str] | None, text: str, lang: str) -> dict:
         labels = [part["label"] for part in grammar.sign_order(grammar.parse(text[:400], known, lang)) if part["label"]]
     clean = [label for label in labels[:12] if isinstance(label, str) and label]
     pos = _taught_pos(examples)
+    suggestions = grammar.suggest(clean, lang, pos)
+    if clean and not grammar.covered(clean, pos):  # the rules only joined chunks: ask the model (if configured)
+        suggestions = ai.suggest(clean, [grammar.display(label, "en") for label in clean], lang) + suggestions
+    seen: set[str] = set()
+    unique = []
+    for suggestion in suggestions:
+        if suggestion["text"] not in seen:
+            seen.add(suggestion["text"])
+            unique.append({**suggestion, "source": suggestion.get("source", "rules")})
     return {
         "lang": lang,
         "words": {label: {"text": grammar.display(label, lang), "en": grammar.display(label, "en"),
                           "type": grammar.word_type(label, pos.get(label))} for label in clean},
-        "suggestions": grammar.suggest(clean, lang, pos),
+        "suggestions": unique[:4],
     }
 
 

@@ -141,6 +141,11 @@ async function renderSuggestions(query, boxId, chipsId, onPick = null) {
       chip.type = "button"; chip.className = "chip suggestion";
       const main = document.createElement("span"); main.textContent = suggestion.text;
       chip.append(main);
+      if (suggestion.source === "ai") {  // written by the language model from the signs: check it means what you meant
+        chip.classList.add("ai");
+        chip.title = "Written by AI from these signs - check that it says what you meant";
+        main.textContent = "✨ " + suggestion.text;
+      }
       if (lang !== "en") { const sub = document.createElement("small"); sub.textContent = suggestion.en; chip.append(sub); }
       chip.onclick = onPick ? () => onPick(suggestion) : () => { say(suggestion.text, suggestion.en); for (const label of suggestion.labels) playInPip(label); };
       chips.append(chip);

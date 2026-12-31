@@ -10,6 +10,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 from unittest.mock import patch
 
 import numpy as np
@@ -507,6 +508,62 @@ class CloudApi(unittest.TestCase):
         self.assertEqual(typed["suggestions"][0]["labels"], ["i", "father", "beautiful", "bedroom", "colour", "brown"])
         self.assertEqual(typed["suggestions"][0]["text"], "My father's beautiful bedroom colour is brown.")
         self.assertEqual(self.client.post("/api/phrase", json={"text": "   ", "lang": "en"}, headers=headers).json()["suggestions"], [])
+        self.assertTrue(all(s["source"] == "rules" for s in typed["suggestions"]))
+
+    def test_ai_sentences_only_where_the_rules_give_up(self):
+        """Gemini is asked only for runs the rules cannot cover, its readings come first and are marked; no key = rules only."""
+        ai = importlib.import_module("_ai")
+        headers = {"Authorization": "Bearer tok-a"}
+        calls = []
+
+        def fake_request(method, path, body=None):
+            calls.append((method, path.split("?")[0], body))
+            if path.startswith("models?"):
+                return {"models": [{"name": "models/gemini-9.9-pro", "supportedGenerationMethods": ["generateContent"]},
+                                   {"name": "models/gemini-9.9-flash", "supportedGenerationMethods": ["generateContent"]},
+                                   {"name": "models/gemini-9.9-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                                   {"name": "models/gemini-9.9-flash-lite-preview", "supportedGenerationMethods": ["generateContent"]},
+                                   {"name": "models/embedding-1", "supportedGenerationMethods": ["embedContent"]}]}
+            prompt = body["contents"][0]["parts"][0]["text"]
+            self.assertIn("I, fish, eat, school, go", prompt)
+            self.assertIn("Tamil", prompt)
+            reply = {"sentences": [{"text": "நான் மீன் சாப்பிட்டு பள்ளிக்கு போகிறேன்.", "en": "I eat fish and go to school."},
+                                   {"text": "  ", "en": ""}, {"text": "நான் மீன் சாப்பிட்டு பள்ளிக்கு போகிறேன்.", "en": "duplicate"}]}
+            return {"candidates": [{"content": {"parts": [{"text": json.dumps(reply, ensure_ascii=False)}]}}]}
+
+        with mock.patch.object(ai, "_request", fake_request), mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}):
+            ai._cache.clear()
+            ai._model = None
+            self.assertEqual(self.client.get("/api/health").json()["ai"], "gemini")
+            # covered by the rules: no call to the model
+            good = self.client.post("/api/phrase", json={"labels": ["good"], "lang": "ta"}, headers=headers).json()
+            self.assertEqual(good["suggestions"][0]["source"], "rules")
+            self.assertEqual(calls, [])
+            # two verbs: the rules only join chunks, so the model is asked (once; the answer is cached)
+            two_verbs = {"labels": ["i", "fish", "eat", "school", "go"], "lang": "ta"}
+            first = self.client.post("/api/phrase", json=two_verbs, headers=headers).json()["suggestions"]
+            self.assertEqual([(s["source"], s["text"]) for s in first][:2],
+                             [("ai", "நான் மீன் சாப்பிட்டு பள்ளிக்கு போகிறேன்."), ("rules", first[1]["text"])])
+            self.assertEqual(first[0]["en"], "I eat fish and go to school.")
+            self.assertEqual([c[1] for c in calls], ["models", "models/gemini-9.9-flash-lite:generateContent"])
+            self.client.post("/api/phrase", json=two_verbs, headers=headers)
+            self.assertEqual(len(calls), 2)
+            # the model failing or answering nonsense never breaks the page
+            with mock.patch.object(ai, "_request", side_effect=OSError("down")):
+                ai._cache.clear()
+                broken = self.client.post("/api/phrase", json={"labels": ["you", "go", "come"], "lang": "en"}, headers=headers).json()
+                self.assertTrue(broken["suggestions"] and all(s["source"] == "rules" for s in broken["suggestions"]))
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
+            self.assertEqual(self.client.get("/api/health").json()["ai"], "off")
+            self.assertFalse(ai.suggest(["i", "eat", "go"], ["I", "eat", "go"], "en"))
+
+    def test_rule_coverage(self):
+        self.assertTrue(grammar.covered(["good"]))
+        self.assertTrue(grammar.covered(["father", "beautiful", "bedroom", "brown"]))
+        self.assertTrue(grammar.covered(["hello", "i", "school", "go"]))
+        self.assertFalse(grammar.covered(["i", "fish", "eat", "school", "go"]))     # two verbs
+        self.assertFalse(grammar.covered(["bus", "car", "boat", "bird", "fish"]))   # no pattern for five things
+        self.assertFalse(grammar.covered(["i", "school", "go", "mother", "father", "house", "bus", "good"]))  # too long
 
 
 class SupabaseClient(unittest.TestCase):

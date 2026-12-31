@@ -135,7 +135,9 @@ Everything below is live today at https://signs.signbridgeco.xyz.
   Captions above the stage, **🐢 Slow** at half speed.
 - **"As a sentence"**: the words you typed or picked are turned into a proper sentence in your
   language (*father beautiful bedroom brown* → "My father's beautiful bedroom is brown");
-  tap it to hear it and sign it.
+  tap it to hear it and sign it. Grammar rules write it whenever the words fit a known
+  pattern; for the rest (two verbs, long runs) an AI model (Gemini, optional) offers up to two
+  readings marked ✨ — only the sign words are sent, never names, clips or frames.
 - Word chips in your language (English underneath) with a filter as you type; tap to add.
 
 ### Languages
@@ -376,7 +378,7 @@ flowchart LR
   | POST | `/api/recognize` | `{frames, aspect}` → decision, suggestion, ranking, confidence |
   | GET | `/api/vocabulary` | the team's sign names with word types (no owners) |
   | POST | `/api/show` | `{text, lang}` or `{labels, lang}` → the signs to play, in ISL order, with clip links |
-  | POST | `/api/phrase` | `{labels, lang}` or `{text, lang}` → the words in that language + sentence suggestions |
+  | POST | `/api/phrase` | `{labels, lang}` or `{text, lang}` → the words in that language + sentence suggestions (`source`: rules or ai) |
   | GET | `/api/keepalive` | hit daily by a Vercel cron so the free database is never paused |
 
   Every call except health/config/keepalive needs the Supabase login token
@@ -550,7 +552,12 @@ Honest list, kept current as the project changes.
 
 ### Languages and grammar
 
-- **Present tense only;** no negatives, plurals, past/future or commands in the suggestions.
+- **Present tense only;** no negatives, plurals, past/future or commands in the rule-made
+  suggestions. Where the rules give up and `GEMINI_API_KEY` is set, a language model writes
+  the sentence: it is fluent but can read the signs differently from what was meant, so its
+  readings are marked ✨ and must be checked before trusting them. On Google's free tier the
+  prompts (the sign words and the language) may be used by Google to improve its models; the
+  free tier is rate-limited and not for EU/UK users. Without the key, rules only.
 - **Hindi defaults to masculine** for *I/you*; feminine agreement comes only from the nouns
   the dictionary marks feminine. Telugu and Malayalam use neutral/respectful forms.
 - **Dictionary words only** have translations (110 signs, 14 verbs, pronouns); other taught

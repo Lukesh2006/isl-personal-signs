@@ -388,6 +388,7 @@ a { color: var(--brand); }
 .suggest-title small { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .chip.suggestion { font-size: 14px; font-weight: 700; padding: 8px 12px; text-transform: none; }
 .chip.suggestion small { font-size: 11px; font-weight: 500; opacity: .65; }
+.chip.suggestion.ai { border-style: dashed; }
 .input-row { display: flex; gap: 8px; align-items: stretch; }
 .input-row input { flex: 1; min-width: 0; }
 .btn.mic { padding: 0 14px; font-size: 18px; }

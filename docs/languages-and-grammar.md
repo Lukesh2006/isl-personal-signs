@@ -84,6 +84,12 @@ The pages, buttons and messages stay in English; the *words* are what change.
     noun(s) → colour/adjective*; other readings (*brown father*, two unrelated things) are not
     offered, and runs longer than seven signs or containing a verb fall back to the simpler
     patterns. Noun chains (*bedroom colour*) are joined with *का/की* in Hindi only.
+12. **AI readings are guesses.** When the rules cannot cover a run (two verbs, more than seven
+    signs, five unrelated nouns) and `GEMINI_API_KEY` is set, `cloud/api/_ai.py` asks Gemini for
+    at most two readings with a strict prompt (use exactly these words, present tense, add
+    nothing). They come first, marked ✨, and the rule sentences follow; they can still read the
+    signs differently from what was meant. Answers are cached per run; a missing key, a slow or
+    failing service or an exhausted quota simply leaves the rule sentences.
 
 ## Adding or correcting words
 
