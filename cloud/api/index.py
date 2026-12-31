@@ -37,7 +37,7 @@ except ImportError:  # no motions exported
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("personal_signs_cloud")
 
-VERSION = "cloud-2.3"
+VERSION = "cloud-2.4"
 MAX_CLIP_BYTES = 4 * 1024 * 1024  # Vercel accepts request bodies up to 4.5 MB
 
 app = FastAPI(title="Personal ISL Signs (cloud)", version=VERSION, docs_url=None, redoc_url=None)
@@ -294,14 +294,19 @@ async def show(body: ShowBody, authorization: str | None = Header(None)):
 
 
 class PhraseBody(BaseModel):
-    labels: list[str]
+    labels: list[str] | None = None  # signs, in order ...
+    text: str = ""                   # ... or words typed in `lang`, parsed to the known signs first
     lang: str = "en"
 
 
-def _phrase(labels: list[str], lang: str) -> dict:
+def _phrase(labels: list[str] | None, text: str, lang: str) -> dict:
     lang = lang if lang in grammar.LANGUAGES else "en"
+    examples = store.team_examples()
+    if labels is None:
+        known = {item["label"] for item in examples} | set(MOTION_LABELS)
+        labels = [part["label"] for part in grammar.sign_order(grammar.parse(text[:400], known, lang)) if part["label"]]
     clean = [label for label in labels[:12] if isinstance(label, str) and label]
-    pos = _taught_pos(store.team_examples())
+    pos = _taught_pos(examples)
     return {
         "lang": lang,
         "words": {label: {"text": grammar.display(label, lang), "en": grammar.display(label, "en"),
@@ -314,7 +319,7 @@ def _phrase(labels: list[str], lang: str) -> dict:
 async def phrase(body: PhraseBody, authorization: str | None = Header(None)):
     """Recognized signs -> the words in the chosen language plus sentence suggestions (never a correction)."""
     await _user(authorization)
-    return await _call(_phrase, body.labels, body.lang)
+    return await _call(_phrase, body.labels, body.text, body.lang)
 
 
 # Local preview only: `PERSONAL_SIGNS_LOCAL_STATIC=1 uvicorn index:app` serves the pages too.

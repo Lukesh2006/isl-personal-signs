@@ -29,8 +29,7 @@ PEOPLE = {"son", "daughter", "mother", "father", "man", "sister", "wife", "queen
 FEMININE = {"daughter", "mother", "sister", "wife", "queen", "girl", "she"}
 # Hindi nouns that take feminine adjective endings (-ी instead of -ा).
 HI_FEMININE = FEMININE | {"bus", "car", "bicycle", "fish", "bird", "cow", "medicine", "pocket", "dress", "key", "ring",
-                          "pencil", "death", "war", "train_ticket", "camera", "box", "month", "hour", "minute", "colour",
-                          "city", "university", "bank", "location", "shoes", "clothing", "suit", "pant", "t-shirt", "plane"}
+                          "pencil", "death", "location", "pant", "t-shirt"}  # by the Hindi word used in the lexicon
 MOTION_VERBS = {"go", "come"}
 
 
@@ -421,6 +420,8 @@ def _ta_adverb(label: str) -> str:
     word = display(label, "ta")
     if not in_dictionary(label):
         return word
+    if word_type(label) == "colour":  # "பழுப்பு நிறமாக" (brown-coloured), "நீல நிறமாக"
+        return (word[:-2] if word.endswith("ம்") else word) + " நிறமாக"
     if word.endswith("ான"):
         return word[:-2] + "ாக"
     if word.endswith("\u0bcd"):
@@ -768,6 +769,165 @@ def _conjunctive(word: str, lang: str) -> str:
     return word + "യും"
 
 
+def _ta_genitive(word: str) -> str:
+    """அப்பா -> அப்பாவின் ('father's')."""
+    if word.endswith("\u0bcd"):
+        return word[:-1] + "ின்"
+    if word[-1] in "ிீைே":
+        return word + "யின்"
+    return word + "வின்"
+
+
+def _ml_genitive(word: str) -> str:
+    """അച്ഛൻ -> അച്ഛന്റെ, അമ്മ -> അമ്മയുടെ."""
+    chillu = {"\u0d7b": "ന്റെ", "\u0d7c": "റിന്റെ", "\u0d7d": "ലിന്റെ", "\u0d7e": "ളിന്റെ", "\u0d7a": "ണിന്റെ"}
+    if word[-1] in chillu:
+        return word[:-1] + chillu[word[-1]]
+    if word.endswith("ം"):
+        return word[:-1] + "ത്തിന്റെ"
+    if word.endswith("\u0d4d"):
+        return word[:-1] + "ിന്റെ"
+    return word + "യുടെ"
+
+
+def _owner_phrase(lang: str, pronoun: str | None, person: str | None, head: str, oblique: bool = False) -> str:
+    """'my father's' / 'your' / 'என் அப்பாவின்' / 'मेरे पिता का' — the possessor of a noun phrase."""
+    if person is None:
+        return _possessive(pronoun or "i", head, lang) if pronoun else ""
+    who = pronoun or "i"
+    word = display(person, lang)
+    if lang == "en":
+        return f"{_possessive(who, person, 'en')} {word}'s"
+    if lang == "ta":
+        return f"{_possessive(who, person, 'ta')} {_ta_genitive(word)}" if in_dictionary(person) else f"{_possessive(who, person, 'ta')} {word}"
+    if lang == "hi":
+        mine = _possessive(who, person, "hi")
+        if mine.endswith("ा"):
+            mine = mine[:-1] + ("ी" if person in HI_FEMININE else "े")  # oblique before the postposition: मेरे पिता का
+        link = "के" if oblique else ("की" if head in HI_FEMININE else "का")
+        return f"{mine} {word} {link}"
+    if lang == "te":
+        return f"{_possessive(who, person, 'te')} {word}"
+    return f"{_possessive(who, person, 'ml')} {_ml_genitive(word)}" if in_dictionary(person) else f"{_possessive(who, person, 'ml')} {word}"
+
+
+def _attributive_word(lang: str, adjective: str, head: str) -> str:
+    word = display(adjective, lang)
+    if lang == "hi":
+        return _hi_adjective(word, head, "noun")
+    if lang == "ml" and in_dictionary(adjective) and word.endswith("ം"):
+        return word[:-1] + "മായ"  # സുന്ദരം -> സുന്ദരമായ
+    return word
+
+
+def _heads_phrase(lang: str, heads: list[str]) -> str:
+    """'bedroom colour' — a chain of nouns, the earlier ones owning the later ones."""
+    words = [display(head, lang) for head in heads]
+    if lang == "hi":
+        out = words[0]
+        for previous, head, word in zip(heads, heads[1:], words[1:]):
+            out += (" की " if head in HI_FEMININE else " का ") + word
+        return out
+    return " ".join(words)
+
+
+def _phrase_is(lang: str, phrase: str, head: str, adjective: str) -> str:
+    """'<phrase> is <adjective>' with the subject already written out."""
+    person = _person(head, "noun")
+    if lang == "en":
+        return f"{phrase} {_BE['en'][person]} {display(adjective, 'en')}"
+    if lang == "ta":
+        return f"{phrase} {_ta_adverb(adjective)} {_BE['ta'][person]}"
+    if lang == "hi":
+        return f"{phrase} {_hi_adjective(display(adjective, 'hi'), head, 'noun')} {_BE['hi'][person]}"
+    if lang == "te":
+        return f"{phrase} {_TE_GOOD[person] if adjective == 'good' else _te_adverb(adjective) + ' ' + _BE['te'][person]}"
+    return f"{phrase} {_ml_predicate(adjective)}"
+
+
+def _phrase_roles(items: list[tuple[str, str]]) -> dict | None:
+    """Owner, attributes, head noun(s) and predicate of a run of signs without a verb; None when it is not one."""
+    pronoun = person = None
+    attributes: list[str] = []
+    heads: list[str] = []
+    predicate = None
+    for index, (label, kind) in enumerate(items):
+        later_thing = any(k in ("noun", "place") and l not in PEOPLE for l, k in items[index + 1:])
+        if kind == "pronoun":
+            if pronoun is None and not heads and (later_thing or any(k == "noun" for _l, k in items[index + 1:])):
+                pronoun = label
+            else:
+                return None
+        elif kind in ("noun", "place"):
+            if label in PEOPLE and person is None and not heads and later_thing:
+                person = label
+            elif not predicate:
+                heads.append(label)
+            else:
+                return None
+        elif kind in ("adjective", "colour"):
+            if not heads:
+                attributes.append(label)
+            elif predicate is None:
+                predicate = label
+            else:
+                return None
+        else:
+            return None
+    if not heads:
+        return None
+    if (pronoun is None and person is None) and len(heads) < 2 and not (attributes and predicate):
+        return None  # the simpler patterns in _chunk_sentences cover these
+    return {"pronoun": pronoun, "person": person, "attributes": attributes, "heads": heads, "predicate": predicate}
+
+
+def _noun_phrase_sentences(items: list[tuple[str, str]], lang: str) -> list[tuple[str, str]]:
+    """'father beautiful bedroom brown' -> 'My father's beautiful bedroom is brown.' (and a second reading)."""
+    roles = _phrase_roles(items)
+    if roles is None:
+        return []
+    heads, attributes, predicate = roles["heads"], list(roles["attributes"]), roles["predicate"]
+    head = heads[-1]
+
+    def phrase(code: str, adjectives: list[str]) -> str:
+        owner = _owner_phrase(code, roles["pronoun"], roles["person"], head, oblique=len(heads) > 1)
+        if code == "en" and not owner and heads[0] not in _NO_ARTICLE:
+            owner = "the"
+        words = [owner] + [_attributive_word(code, adjective, heads[0]) for adjective in adjectives] + [_heads_phrase(code, heads)]
+        return " ".join(word for word in words if word)
+
+    def is_sentence(code: str, adjectives: list[str], adjective: str) -> str:
+        return _finish(_phrase_is(code, phrase(code, adjectives), head, adjective), code)
+
+    def this_is(code: str, adjectives: list[str]) -> str:
+        noun_phrase = phrase(code, adjectives)
+        if code == "en":
+            sentence = f"This is {noun_phrase}"
+        elif code == "hi":
+            sentence = f"यह {noun_phrase} है"
+        elif code == "ml":
+            sentence = f"ഇത് {noun_phrase} ആണ്"
+        else:
+            sentence = f"{_w('this', code)} {noun_phrase}"
+        return _finish(sentence, code)
+
+    out: list[tuple[str, str]] = []
+    if predicate:
+        out.append((is_sentence("en", attributes, predicate), is_sentence(lang, attributes, predicate)))
+        if word_type(predicate) != "colour":
+            out.append((this_is("en", attributes + [predicate]), this_is(lang, attributes + [predicate])))
+    elif attributes:
+        last = attributes[-1]
+        out.append((is_sentence("en", attributes[:-1], last), is_sentence(lang, attributes[:-1], last)))
+        out.append((this_is("en", attributes), this_is(lang, attributes)))
+    else:
+        out.append((this_is("en", []), this_is(lang, [])))
+        where_en = _finish(f"Where is {phrase('en', [])}", "en", question=True)
+        where_lang = where_en if lang == "en" else _finish(f"{phrase(lang, [])} {'कहाँ है' if lang == 'hi' else _w('where', lang)}", lang, question=True)
+        out.append((where_en, where_lang))
+    return out
+
+
 def _chunk_sentences(items: list[tuple[str, str]], lang: str) -> list[tuple[str, str]]:
     """Sentences (English, chosen language) for a short run of signs without greetings or time words."""
     roles = _roles(items)
@@ -857,7 +1017,9 @@ def suggest(labels: list[str], lang: str = "en", pos: dict[str, str] | None = No
     rest = [(label, kind) for label, kind in items if kind not in ("greeting", "time")]
 
     sentences: list[tuple[str, str]] = []
-    if rest:
+    if rest and len(rest) <= 7 and not any(kind == "verb" for _label, kind in rest):
+        sentences.extend(_noun_phrase_sentences(rest, lang))
+    if rest and not sentences:
         chunks = [rest[index:index + 3] for index in range(0, len(rest), 3)]
         firsts = [_chunk_sentences(chunk, lang) for chunk in chunks]
         if len(chunks) == 1:

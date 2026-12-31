@@ -275,31 +275,55 @@ export class SigningAvatar {
     });
   }
 
-  /** Play one motion ({fps, frames}) at `rate`x speed; resolves when it ends (or stop() is called). */
-  async play(motion, { rate = 1, blend = 0.22 } = {}) {
-    this.stop();
-    this.playing = true;
+  /** Play frames [first, last] of a motion at `rate`x speed; resolves at the last frame (or when stop() is called). */
+  _playFrames(motion, first, last, rate) {
     const frames = motion.frames;
-    await this._blend(frames[0], blend);
-    if (!this.playing) return;
-    await new Promise((resolve) => {
+    return new Promise((resolve) => {
       const start = performance.now();
-      const total = frames.length;
+      const span = last - first;
       const step = () => {
         if (!this.playing) { resolve(); return; }
-        const t = ((performance.now() - start) / 1000) * rate * motion.fps;
-        const index = Math.min(total - 1, Math.floor(t));
-        const next = Math.min(total - 1, index + 1);
-        const k = Math.min(1, t - index);
+        const t = Math.min(span, ((performance.now() - start) / 1000) * rate * motion.fps);
+        const index = first + Math.floor(t);
+        const next = Math.min(last, index + 1);
+        const k = Math.min(1, t - Math.floor(t));
         const a = frames[index], b = frames[next];
         for (let i = 0; i < a.length; i++) this.current[i] = a[i] + (b[i] - a[i]) * k;
         this._apply(this.current);
         this.render();
-        if (t >= total - 1) { resolve(); return; }
+        if (t >= span) { resolve(); return; }
         this._raf = requestAnimationFrame(step);
       };
       step();
     });
+  }
+
+  /** Play one motion ({fps, frames}) at `rate`x speed; resolves when it ends (or stop() is called). */
+  async play(motion, { rate = 1, blend = 0.22, trim = false } = {}) {
+    this.stop();
+    this.playing = true;
+    const [first, last] = trim ? activeRange(motion) : [0, motion.frames.length - 1];
+    await this._blend(motion.frames[first], blend);
+    if (!this.playing) return;
+    await this._playFrames(motion, first, last, rate);
+  }
+
+  /**
+   * Play several motions back to back as one continuous signing: the idle lead-in and lead-out of each take
+   * are cut and the hands blend straight from the end of one sign into the start of the next.
+   * `onWord(index)` is called as each sign starts. Resolves after the last sign (the pose is left there).
+   */
+  async playSequence(motions, { rate = 1, onWord = null } = {}) {
+    this.stop();
+    this.playing = true;
+    for (let index = 0; index < motions.length && this.playing; index++) {
+      const motion = motions[index];
+      const [first, last] = activeRange(motion);
+      if (onWord) onWord(index);
+      await this._blend(motion.frames[first], (index === 0 ? 0.22 : 0.16) / rate);
+      if (!this.playing) return;
+      await this._playFrames(motion, first, last, rate);
+    }
   }
 
   /** Return to the rest pose. */
@@ -326,6 +350,34 @@ export class SigningAvatar {
 
 const motionCache = new Map();
 let indexPromise = null;
+const REST = restPose();
+const WRISTS = [JOINTS.lWrist, JOINTS.rWrist];
+const TRIM_MARGIN = 2; // frames kept before the first and after the last active frame (80 ms at 25 fps)
+
+/**
+ * The frames of a motion in which the signer is actually signing: the dataset takes start and end with the
+ * hands resting, so a wrist's distance from the rest pose tells idle frames from active ones.
+ * Returns [first, last] (cached on the motion).
+ */
+export function activeRange(motion) {
+  if (motion.active) return motion.active;
+  const frames = motion.frames;
+  const activity = frames.map((frame) => {
+    let most = 0;
+    for (const joint of WRISTS) {
+      const dx = frame[joint * 3] - REST[joint * 3], dy = frame[joint * 3 + 1] - REST[joint * 3 + 1], dz = frame[joint * 3 + 2] - REST[joint * 3 + 2];
+      most = Math.max(most, Math.sqrt(dx * dx + dy * dy + dz * dz));
+    }
+    return most;
+  });
+  const peak = Math.max(...activity), floor = Math.min(...activity);
+  const threshold = floor + 0.3 * (peak - floor);
+  let first = activity.findIndex((value) => value > threshold);
+  let last = activity.length - 1 - [...activity].reverse().findIndex((value) => value > threshold);
+  if (first < 0 || last < first) { first = 0; last = frames.length - 1; }
+  motion.active = [Math.max(0, first - TRIM_MARGIN), Math.min(frames.length - 1, last + TRIM_MARGIN)];
+  return motion.active;
+}
 
 /** Which signs have an avatar motion (names only). */
 export function motionIndex() {

@@ -129,8 +129,13 @@ Everything below is live today at https://signs.signbridgeco.xyz.
 - **🎤 voice input** in the chosen language (browser speech recognition).
 - **3D avatar** with face, articulated arms and tapered fingers, driven by **recorded
   movements of real signers** for all 110 reference signs; signs without a motion play as the teammate's
-  own clip (your own clip preferred, otherwise the most typical take). Smooth blending
-  between signs, captions above the stage, **🐢 Slow** at half speed.
+  own clip (your own clip preferred, otherwise the most typical take). The signs of a sentence
+  play as **one continuous signing**: every motion is fetched first, the idle lead-in and
+  lead-out of each take are cut, and the hands blend straight from one sign into the next.
+  Captions above the stage, **🐢 Slow** at half speed.
+- **"As a sentence"**: the words you typed or picked are turned into a proper sentence in your
+  language (*father beautiful bedroom brown* → "My father's beautiful bedroom is brown");
+  tap it to hear it and sign it.
 - Word chips in your language (English underneath) with a filter as you type; tap to add.
 
 ### Languages
@@ -142,7 +147,8 @@ Everything below is live today at https://signs.signbridgeco.xyz.
   *enikku bus venam*); glued case endings and conjugated verbs are understood.
 - **Sentence suggestions** built by grammar rules: subject–object–verb order, case endings,
   verb agreement, Hindi gender agreement, natural dative forms for feelings and want/like,
-  greetings and time words as prefixes.
+  possessive noun phrases (*my father's beautiful bedroom colour is brown*), greetings and
+  time words as prefixes.
 - A 110-word dictionary with word types, pronouns, 14 verbs and fillers, editable in one file.
 
 ### Platform and operations
@@ -324,8 +330,8 @@ language leaves out when signing. From it, `cloud/api/_grammar.py` does two jobs
   over the dictionary.
 - **Signs → sentences:** rule patterns on word types produce natural present-tense sentences
   in the chosen language (subject–object–verb, case endings, Hindi gender agreement from a
-  noun list, dative forms for feelings/want/like). They are offered as suggestions only; the
-  recognized sign is never changed.
+  noun list, dative forms for feelings/want/like, owner + adjectives + noun(s) + colour
+  phrases). They are offered as suggestions only; the recognized sign is never changed.
 
 Voice input uses the browser's speech recognition (`ta-IN`, `hi-IN`, …); speech output uses
 the browser's voices and falls back to English when the device has no voice for the
@@ -370,7 +376,7 @@ flowchart LR
   | POST | `/api/recognize` | `{frames, aspect}` → decision, suggestion, ranking, confidence |
   | GET | `/api/vocabulary` | the team's sign names with word types (no owners) |
   | POST | `/api/show` | `{text, lang}` or `{labels, lang}` → the signs to play, in ISL order, with clip links |
-  | POST | `/api/phrase` | `{labels, lang}` → the words in that language + sentence suggestions |
+  | POST | `/api/phrase` | `{labels, lang}` or `{text, lang}` → the words in that language + sentence suggestions |
   | GET | `/api/keepalive` | hit daily by a Vercel cron so the free database is never paused |
 
   Every call except health/config/keepalive needs the Supabase login token

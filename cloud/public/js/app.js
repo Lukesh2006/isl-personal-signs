@@ -125,12 +125,14 @@ function listen() {
 // Sentence suggestions ("Did you mean…") ------------------------------------------------------
 
 let suggestRun = 0;
-async function renderSuggestions(labels, boxId, chipsId) {
+/** `query`: a list of sign labels, or {text} typed in the current language. `onPick(suggestion)` replaces the default tap action. */
+async function renderSuggestions(query, boxId, chipsId, onPick = null) {
   const run = ++suggestRun;
   const box = $(boxId);
-  if (!labels.length) { box.hidden = true; return; }
+  const body = Array.isArray(query) ? { labels: query, lang } : { ...query, lang };
+  if ((body.labels && !body.labels.length) || (!body.labels && !(body.text || "").trim())) { box.hidden = true; return; }
   try {
-    const data = await api("/api/phrase", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ labels, lang }) });
+    const data = await api("/api/phrase", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (run !== suggestRun) return;
     const chips = $(chipsId);
     chips.replaceChildren();
@@ -140,7 +142,7 @@ async function renderSuggestions(labels, boxId, chipsId) {
       const main = document.createElement("span"); main.textContent = suggestion.text;
       chip.append(main);
       if (lang !== "en") { const sub = document.createElement("small"); sub.textContent = suggestion.en; chip.append(sub); }
-      chip.onclick = () => { say(suggestion.text, suggestion.en); for (const label of suggestion.labels) playInPip(label); };
+      chip.onclick = onPick ? () => onPick(suggestion) : () => { say(suggestion.text, suggestion.en); for (const label of suggestion.labels) playInPip(label); };
       chips.append(chip);
     }
     box.hidden = chips.children.length === 0;
@@ -746,7 +748,7 @@ function renderVocab() {
     chip.type = "button"; chip.className = "chip";
     fillWord(chip, sign.label);
     chip.title = sign.ready ? "Taught by the team" : "Not enough clips to recognize yet, but it can be shown";
-    chip.onclick = () => { const box = $("showText"); box.value = (box.value.trim() + " " + wordIn(sign.label).toLowerCase()).trim(); box.focus(); renderVocab(); };
+    chip.onclick = () => { const box = $("showText"); box.value = (box.value.trim() + " " + wordIn(sign.label).toLowerCase()).trim(); box.focus(); renderVocab(); showSuggestionsSoon(); };
     chips.append(chip);
   }
   if (!typed && matching.length > shown.length) {
@@ -769,6 +771,7 @@ async function loadVocab() {
 function captionWords(parts, activeIndex) {
   const strip = $("captions");
   strip.replaceChildren();
+  strip.classList.toggle("many", parts.length > 5);  // long sentences: smaller chips so they stay off the face
   parts.forEach((part, index) => {
     const span = document.createElement("span");
     span.textContent = part.label ? wordIn(part.label) : (part.text || part.word);
@@ -801,26 +804,35 @@ async function showSentence(labels = null) {
       return;
     }
     if (missing.length) message("showMessage", `Skipped (no sign taught yet): ${missing.join(", ")}.`, "warn");
+    showSuggestions(parts.filter((p) => p.label).map((p) => p.label));
+    // Every motion is fetched before the first sign starts, so nothing waits between words.
+    const motions = await Promise.all(parts.map((part) => (figure && part.motion ? motionFor(part.label) : Promise.resolve(null))));
+    if (run !== playRun) return;
     const player = $("player");
-    const slow = $("slowMotion").getAttribute("aria-pressed") === "true";
-    player.playbackRate = slow ? 0.5 : 1;
-    for (let index = 0; index < parts.length && run === playRun; index++) {
-      captionWords(parts, index);
-      const part = parts[index];
-      if (!part.url) { await sleep(700); continue; }
-      const motion = figure && part.motion ? await motionFor(part.label) : null;
-      if (run !== playRun) break;
-      if (motion) {
+    const rate = $("slowMotion").getAttribute("aria-pressed") === "true" ? 0.5 : 1;
+    player.playbackRate = rate;
+    const steps = parts.map((part, index) => ({ part, motion: motions[index], index })).filter((step) => step.part.url);
+    let cursor = 0;
+    while (cursor < steps.length && run === playRun) {
+      let end = cursor;
+      while (end < steps.length && steps[end].motion) end++;
+      if (end > cursor) {  // a run of avatar signs: one continuous sequence, no rest pose in between
+        const startAt = cursor;
         showAvatar(true);
-        await figure.play(motion, { rate: slow ? 0.5 : 1 });
-      } else if (part.url !== "motion") {
+        await figure.playSequence(steps.slice(startAt, end).map((step) => step.motion),
+                                  { rate, onWord: (word) => captionWords(parts, steps[startAt + word].index) });
+        cursor = end;
+        continue;
+      }
+      const step = steps[cursor++];
+      captionWords(parts, step.index);
+      if (step.part.url !== "motion") {  // only a teammate's recording exists for this sign
         if (figure) figure.stop();
         showAvatar(false);
-        player.src = part.url;
+        player.src = step.part.url;
         await player.play().catch(() => {});
         await new Promise((resolve) => { player.onended = resolve; player.onerror = resolve; setTimeout(resolve, 8000); });
       }
-      if (run === playRun) await sleep(80);
     }
     if (run === playRun) { captionWords(parts, -1); if (figure) { showAvatar(true); figure.rest(); } }
   } catch (error) {
@@ -828,6 +840,16 @@ async function showSentence(labels = null) {
   } finally {
     if (run === playRun) { playing = false; $("showPlay").disabled = false; }
   }
+}
+
+/** "As a sentence" chips in Show mode: from the signs about to play, or from the words being typed. */
+let showSuggestTimer = null;
+function showSuggestions(query) {
+  renderSuggestions(query, "showSuggestBox", "showSuggestChips", (suggestion) => { say(suggestion.text, suggestion.en); showSentence(suggestion.labels); });
+}
+function showSuggestionsSoon() {
+  clearTimeout(showSuggestTimer);
+  showSuggestTimer = setTimeout(() => showSuggestions({ text: $("showText").value.trim() }), 600);
 }
 
 function leaveShowMode() {
@@ -1006,9 +1028,9 @@ $("speakToggle").onclick = () => { speakWords = !speakWords; $("speakToggle").se
 $("showToggle").onclick = () => { showSigns = !showSigns; $("showToggle").setAttribute("aria-pressed", String(showSigns)); };
 $("showPlay").onclick = () => showSentence();
 $("showText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); showSentence(); } });
-$("showText").addEventListener("input", renderVocab);
+$("showText").addEventListener("input", () => { renderVocab(); showSuggestionsSoon(); });
 $("slowMotion").onclick = () => { const on = $("slowMotion").getAttribute("aria-pressed") !== "true"; $("slowMotion").setAttribute("aria-pressed", String(on)); $("player").playbackRate = on ? 0.5 : 1; };
-$("showClear").onclick = () => { $("showText").value = ""; playRun++; $("player").pause(); if (avatar) avatar.rest(); $("captions").replaceChildren(); message("showMessage", ""); $("showPlay").disabled = false; };
+$("showClear").onclick = () => { $("showText").value = ""; playRun++; $("player").pause(); if (avatar) avatar.rest(); $("captions").replaceChildren(); message("showMessage", ""); $("showPlay").disabled = false; $("showSuggestBox").hidden = true; };
 $("kindIsl").onclick = () => setKind("isl_variant");
 $("kindCustom").onclick = () => setKind("custom_gesture");
 $("signName").addEventListener("input", renderStep);

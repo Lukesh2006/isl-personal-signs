@@ -35,7 +35,12 @@ The pages, buttons and messages stay in English; the *words* are what change.
   progressive, Telugu endings), places take case endings (*பள்ளிக்கு / பள்ளியில்*,
   *పాఠశాలకి / పాఠశాలలో*, *സ്കൂളിലേക്ക് / സ്കൂളിൽ*), Hindi adjectives agree in gender with the
   nouns in the dictionary (*बस अच्छी है*), and feelings use the natural dative forms
-  (*எனக்கு குளிர்கிறது*, *मुझे ठंड लग रही है*, *എനിക്ക് സുഖമാണ്*).
+  (*எனக்கு குளிர்கிறது*, *मुझे ठंड लग रही है*, *എനിക്ക് സുഖമാണ്*). A run of signs without a verb
+  is read as one noun phrase — owner, adjectives, noun(s), colour — and becomes one sentence:
+  *father beautiful bedroom brown* → *My father's beautiful bedroom is brown* / *என் அப்பாவின்
+  அழகான படுக்கையறை பழுப்பு நிறமாக இருக்கிறது* / *मेरे पिता का सुंदर शयनकक्ष भूरा है*; *father bedroom*
+  → *This is my father's bedroom* / *Where is my father's bedroom?*. In Show mode the same
+  sentence appears under the words as **"As a sentence"** while you type.
 - **Voice.** Input uses the browser's speech recognition (`webkitSpeechRecognition`) with
   `ta-IN`, `hi-IN`, `te-IN`, `ml-IN` or `en-IN`; output uses the browser's `speechSynthesis`
   voices.
@@ -75,6 +80,10 @@ The pages, buttons and messages stay in English; the *words* are what change.
 10. **Spoken sentence ≠ ISL grammar.** The suggestions are natural sentences in the chosen
     language for hearing people; the avatar signs their content words in ISL order, not the
     sentence word for word.
+11. **One reading per phrase.** A run of nouns and adjectives is read as *owner → adjectives →
+    noun(s) → colour/adjective*; other readings (*brown father*, two unrelated things) are not
+    offered, and runs longer than seven signs or containing a verb fall back to the simpler
+    patterns. Noun chains (*bedroom colour*) are joined with *का/की* in Hindi only.
 
 ## Adding or correcting words
 

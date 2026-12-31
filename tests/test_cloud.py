@@ -250,6 +250,25 @@ class Languages(unittest.TestCase):
         self.assertEqual(grammar.suggest(["cold"], "ta")[0]["text"], "எனக்கு குளிர்கிறது.")  # dative feeling
         self.assertEqual(grammar.suggest([]), [])
 
+    def test_noun_phrase_sentences(self):
+        """Owner + adjectives + noun(s) + colour become one sentence instead of three-sign chunks."""
+        signs = ["father", "beautiful", "bedroom", "brown"]
+        self.assertEqual(grammar.suggest(signs)[0]["text"], "My father's beautiful bedroom is brown.")
+        self.assertEqual(grammar.suggest(signs, "ta")[0]["text"], "என் அப்பாவின் அழகான படுக்கையறை பழுப்பு நிறமாக இருக்கிறது.")
+        self.assertEqual(grammar.suggest(signs, "hi")[0]["text"], "मेरे पिता का सुंदर शयनकक्ष भूरा है।")
+        self.assertEqual(grammar.suggest(signs, "te")[0]["text"], "మా నాన్న అందమైన పడకగది గోధుమ రంగుగా ఉంది.")
+        self.assertEqual(grammar.suggest(signs, "ml")[0]["text"], "എന്റെ അച്ഛന്റെ സുന്ദരമായ കിടപ്പുമുറി തവിട്ടാണ്.")
+        self.assertEqual(grammar.suggest(["i", "father", "beautiful", "bedroom", "colour", "brown"], "hi")[0]["text"],
+                         "मेरे पिता के सुंदर शयनकक्ष का रंग भूरा है।")  # noun chain, masculine रंग
+        self.assertEqual([s["text"] for s in grammar.suggest(["father", "beautiful", "bedroom"])],
+                         ["My father's bedroom is beautiful.", "This is my father's beautiful bedroom."])
+        self.assertEqual([s["text"] for s in grammar.suggest(["you", "mother", "house"])],
+                         ["This is your mother's house.", "Where is your mother's house?"])
+        self.assertEqual(grammar.suggest(["beautiful", "bedroom", "brown"])[0]["text"], "The beautiful bedroom is brown.")
+        self.assertEqual(grammar.suggest(["bedroom", "brown"], "ta")[0]["text"], "அது பழுப்பு நிறமாக இருக்கிறது.")  # colour predicate
+        self.assertEqual(grammar.suggest(["bus", "good"])[0]["text"], "The bus is good.")  # simple pairs unchanged
+        self.assertEqual(grammar.suggest(["i", "school", "go"])[0]["text"], "I am going to school.")  # verbs unchanged
+
     def test_taught_word_type_drives_the_pattern(self):
         self.assertEqual(grammar.suggest(["run"], "en", {"run": "verb"})[0]["text"], "I am running.")
         self.assertEqual(grammar.suggest(["water"])[0]["text"], "This is water.")  # unknown type: noun
@@ -483,6 +502,11 @@ class CloudApi(unittest.TestCase):
         self.assertEqual(phrase["suggestions"][0]["labels"], ["good"])
         self.assertEqual(self.client.post("/api/phrase", json={"labels": [], "lang": "ta"}, headers=headers).json()["suggestions"], [])
         self.assertEqual(self.client.post("/api/phrase", json={"labels": ["good"]}).status_code, 401)
+        # typed words are parsed to the known signs first (Show mode): fillers out, ISL order, then the sentence
+        typed = self.client.post("/api/phrase", json={"text": "my father's beautiful bedroom color is brown", "lang": "en"}, headers=headers).json()
+        self.assertEqual(typed["suggestions"][0]["labels"], ["i", "father", "beautiful", "bedroom", "colour", "brown"])
+        self.assertEqual(typed["suggestions"][0]["text"], "My father's beautiful bedroom colour is brown.")
+        self.assertEqual(self.client.post("/api/phrase", json={"text": "   ", "lang": "en"}, headers=headers).json()["suggestions"], [])
 
 
 class SupabaseClient(unittest.TestCase):
