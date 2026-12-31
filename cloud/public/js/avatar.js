@@ -362,6 +362,18 @@ const TRIM_MARGIN = 2; // frames kept before the first and after the last active
 export function activeRange(motion) {
   if (motion.active) return motion.active;
   const frames = motion.frames;
+  // Takes framed at chest height (ISL-Connect): the hands are out of the picture before and after the
+  // sign, so the frames in which a hand was actually tracked (state 2) are the sign.
+  const states = motion.hand_state || [];
+  if (states.length === frames.length) {
+    const tracked = states.map((pair) => pair[0] === 2 || pair[1] === 2);
+    const count = tracked.filter(Boolean).length;
+    if (count > 0 && count < frames.length) {
+      const first = tracked.indexOf(true), last = tracked.lastIndexOf(true);
+      motion.active = [Math.max(0, first - TRIM_MARGIN), Math.min(frames.length - 1, last + TRIM_MARGIN)];
+      return motion.active;
+    }
+  }
   const activity = frames.map((frame) => {
     let most = 0;
     for (const joint of WRISTS) {

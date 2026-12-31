@@ -131,7 +131,7 @@ exists for the sign. The motions are real recorded movements: the mini-project's
 video into avatar joint positions (shoulders, elbows, wrists and 21 joints per
 hand, 25 fps), and `models/isl_avatar_motion_v3/selector.json` names the most
 typical take per sign. `cloud/export_motions.py` copies those into
-`cloud/public/motions/<sign>.json` (110 signs, ~45 KB each) and lists them in
+`cloud/public/motions/<sign>.json` (282 signs, ~45 KB each) and lists them in
 `cloud/api/_motion_labels.py`, so the server can sign back those words even
 before anyone on the team has taught them. `cloud/public/js/avatar.js` draws
 the figure with three.js. Signs without a motion fall back to the recording.

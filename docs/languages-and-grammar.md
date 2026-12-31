@@ -13,7 +13,7 @@ The pages, buttons and messages stay in English; the *words* are what change.
 
 ## How it works
 
-- **Dictionary.** `cloud/lexicon/words.py` holds every reference sign (110 words) in the five
+- **Dictionary.** `cloud/lexicon/words.py` holds every reference sign (about 280 words) in the five
   languages with a word type, the pronoun tables, 14 common verbs with their present-tense forms,
   and the filler words each language leaves out when signing (*is, the, இது, है, ఇది, ആണ് …*).
   Extra spellings cover romanised typing (*nandri*, *namaste*, *amma*, *ja raha hoon*).
@@ -55,7 +55,7 @@ The pages, buttons and messages stay in English; the *words* are what change.
 2. **Gender-neutral by default.** Hindi uses masculine forms for *I/you* (*मैं जा रहा हूँ*);
    feminine agreement is applied only through the nouns the dictionary marks feminine. Telugu and
    Malayalam third-person forms are the respectful/neutral ones.
-3. **Dictionary words only.** Translations exist for the 110 reference signs, 14 verbs and the
+3. **Dictionary words only.** Translations exist for the reference signs (about 280), 40 verbs and the
    pronouns. A sign taught outside the dictionary appears in the sentence by its English name
    (*நான் run.*) unless it is added to `words.py`. Users do not need to add words to teach or
    recognize signs; the dictionary only affects display, translation and suggestions.
@@ -63,8 +63,10 @@ The pages, buttons and messages stay in English; the *words* are what change.
    and words with unlisted spellings are not understood. Case endings are stripped by rule, so a
    few irregular forms (for example a doubled consonant, *வீட்டுக்கு*) may not match; typing the
    base word always works.
-5. **Few verbs.** The INCLUDE reference set has almost no verbs, so verb sentences only sign the
-   verb when a teammate has taught it; the suggestion text is still produced.
+5. **Some verbs have no reference sign.** INCLUDE has almost no verbs; ISL-Connect added 32 (eat,
+   drink, go, give, help, work, sit, walk, cook, wait, open, close ...), but buy, come, like, play,
+   see, sleep, study and want still have to be taught by the team; until then a sentence with one of
+   them signs the verb only once a teammate has taught it (the suggestion text is still produced).
 6. **Pattern coverage.** The rules cover one to three content words at a time (plus greetings and
    time words); longer runs are split into chunks and joined. Unusual combinations fall back to
    the plain words.

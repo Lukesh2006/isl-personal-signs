@@ -83,8 +83,10 @@ Everything below is live today at https://signs.signbridgeco.xyz.
 - **Private by account, shared by team:** your sign list and clips are visible only to you;
   recognition for everyone runs against every account's examples, pooled by sign name.
 - Header counters: your signs, your clips, team signs (with 3+ clips), teammates.
-- A built-in **reference vocabulary**: about 770 examples of 108 standard ISL signs from the
-  INCLUDE dataset, so a new team can recognize and show standard signs on day one.
+- A built-in **reference vocabulary** of about 280 standard ISL signs: 108 from the INCLUDE
+  dataset (about 770 examples) and 172 everyday words from ISL-Connect (3 takes each by
+  different Deaf signers: verbs, question words, yes/no/please, time, people, food, adjectives,
+  colours, places, things), so a new team can recognize and show standard signs on day one.
 
 ### Teaching a sign
 
@@ -151,7 +153,7 @@ Everything below is live today at https://signs.signbridgeco.xyz.
   verb agreement, Hindi gender agreement, natural dative forms for feelings and want/like,
   possessive noun phrases (*my father's beautiful bedroom colour is brown*), greetings and
   time words as prefixes.
-- A 110-word dictionary with word types, pronouns, 14 verbs and fillers, editable in one file.
+- A dictionary of about 280 words with word types, pronouns, 40 verbs and fillers, editable in one file.
 
 ### Platform and operations
 
@@ -161,7 +163,7 @@ Everything below is live today at https://signs.signbridgeco.xyz.
   security, private clip bucket with signed links). A daily keep-alive keeps the free
   database from pausing; cold-start mitigations (compressed responses, warm-up thread,
   client retries).
-- Admin tools: import old laptop clips, import the INCLUDE reference set, rename/merge a
+- Admin tools: import old laptop clips, import the INCLUDE and ISL-Connect reference sets, rename/merge a
   sign, measure accuracy and suggest cut-offs, export avatar motions, rebuild the dictionary.
 - 90 offline automated tests; the original laptop engine with CLI, API and a free
   self-hosting recipe is kept and compatible (section 10).
@@ -188,7 +190,7 @@ around those problems.
 | **Languages** | Usually English labels | Five Indian-market languages for words, voice in and out, and sentence suggestions |
 | **Explainability** | A score from a black box | Distances to the nearest examples are shown; cut-offs are plain numbers that `tune.py` measures |
 | **Cost to run** | Server with a GPU or a paid API | Free tiers end to end |
-| **Cold start** | Needs its dataset | Ships with 108 reference ISL signs; a new team starts with a working vocabulary |
+| **Cold start** | Needs its dataset | Ships with about 280 reference ISL signs; a new team starts with a working vocabulary |
 
 Where the trained models win: with thousands of clips per sign and many signers they reach
 higher accuracy across strangers on a fixed vocabulary, and sentence-level models handle
@@ -311,18 +313,18 @@ you continue signing (`cloud/public/js/live.js`).
 ### 6.4 Showing a sign: the avatar
 
 The avatar (`cloud/public/js/avatar.js`, three.js) is a simple figure with a face, articulated
-arms and tapered fingers. Its movements are **recorded from real signers**: the INCLUDE ISL
-dataset (CC BY 4.0) was run through the same MediaPipe pipeline and, for all 110 signs, the most
-typical take (the DTW medoid of the sign's takes) was exported to `cloud/public/motions/<sign>.json`
-(`cloud/export_motions.py`).
+arms and tapered fingers. Its movements are **recorded from real signers**: the INCLUDE and
+ISL-Connect datasets (both CC BY 4.0) were run through the same MediaPipe pipeline and, for all
+282 signs, the most typical take (the DTW medoid of the sign's takes) was exported to
+`cloud/public/motions/<sign>.json` (`cloud/export_motions.py`).
 The avatar replays those joint positions with smoothing and blends from one sign to the next.
 Team signs without a motion file are shown as the teammate's own recorded clip (the person's
 own clip is preferred when they have one, otherwise the most typical clip of that sign).
 
 ### 6.5 Languages and grammar
 
-A built-in dictionary (`cloud/lexicon/words.py`) holds the 110 reference signs in five
-languages with their word type, the pronouns, 14 common verbs and the "filler" words each
+A built-in dictionary (`cloud/lexicon/words.py`) holds the reference signs (about 280) in five
+languages with their word type, the pronouns, 40 common verbs and the "filler" words each
 language leaves out when signing. From it, `cloud/api/_grammar.py` does two jobs:
 
 - **Sentence → signs:** words are matched on letters only, longest match first (*thank you*,
@@ -391,7 +393,8 @@ flowchart LR
   with `cloud/supabase_setup.sql`.
 - **Accounts:** teammates' accounts, plus a **reference account**
   (`isl.reference@signbridgeco.xyz`) that holds about 770 examples of 108 ISL signs taken from
-  the INCLUDE dataset, so new teams can recognize and show standard signs from day one.
+  the INCLUDE dataset plus about 510 examples of 172 everyday signs from ISL-Connect, so new
+  teams can recognize and show standard signs from day one.
 - **Secrets:** `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` (and optional
   `CRON_SECRET`) are set in Vercel only. The browser never receives the secret key.
 
@@ -448,6 +451,7 @@ Supabase pair, DNS and free-tier limits: [docs/cloud-hosting.md](docs/cloud-host
 | --- | --- |
 | `cloud/import_old_signs.py <folder> <email>` | upload clips recorded with the laptop engine into an account |
 | `cloud/import_include.py extract / upload` | run MediaPipe over the INCLUDE dataset and upload the good takes to the reference account |
+| `cloud/import_islconnect.py plan / fetch / extract / motions / upload` | pick 3 takes per word from ISL-Connect, keep 480p copies, extract features, retarget avatar motions, upload |
 | `cloud/rename_sign.py old new --email …` | rename / merge a sign in one account (e.g. `thankyou` → `thank you`) |
 | `cloud/tune.py` | accuracy and cut-off study on the team's data |
 | `cloud/export_motions.py` | write the avatar motion files from the reference examples |
@@ -547,8 +551,10 @@ Honest list, kept current as the project changes.
 - **Approximate signing.** The avatar replays recorded joint positions: finger detail,
   hand orientation subtleties and facial grammar (eyebrows, mouth) are simplified, and the
   movement quality depends on how well MediaPipe tracked the reference signer.
-- **Only the 110 reference signs have an avatar motion**; signs taught by the team play as video
-  clips until a motion is exported for them.
+- **Only the 282 reference signs have an avatar motion**; signs taught by the team play as video
+  clips until a motion is exported for them. ISL-Connect takes are framed at chest height, so the
+  hands enter and leave the picture; the player cuts those idle parts, and the arms hang when the
+  hands were out of view.
 
 ### Languages and grammar
 
@@ -560,7 +566,7 @@ Honest list, kept current as the project changes.
   free tier is rate-limited and not for EU/UK users. Without the key, rules only.
 - **Hindi defaults to masculine** for *I/you*; feminine agreement comes only from the nouns
   the dictionary marks feminine. Telugu and Malayalam use neutral/respectful forms.
-- **Dictionary words only** have translations (110 signs, 14 verbs, pronouns); other taught
+- **Dictionary words only** have translations (about 280 signs, 40 verbs, pronouns); other taught
   signs appear by their English name until added to `words.py`.
 - **Word matching, not translation:** idioms, long compounds and unlisted spellings are not
   understood; a few irregular case forms may not strip (type the base word).
@@ -605,7 +611,8 @@ sent to any third party except the browser's own speech recognition when you pre
 
 **Credits.** Pose/hand/face tracking by [MediaPipe](https://developers.google.com/mediapipe);
 3D by [three.js](https://threejs.org); reference signs and avatar movements from the
-**INCLUDE** Indian Sign Language dataset (Sridhar et al., ACM Multimedia 2020, CC BY 4.0);
+**INCLUDE** Indian Sign Language dataset (Sridhar et al., ACM Multimedia 2020, CC BY 4.0) and
+**ISL-Connect** (bsenselab, 15 Deaf signers, CC BY 4.0, https://huggingface.co/datasets/bsenselab/1SL-500-videos);
 hosting by Vercel and Supabase free plans.
 
 **License.** MIT © 2026 [Lukesh2006](https://github.com/Lukesh2006). MediaPipe model files are

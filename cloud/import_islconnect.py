@@ -62,6 +62,17 @@ ATTRIBUTION = ("ISL-Connect: isolated Indian Sign Language recordings by 15 Deaf
 DEFAULT_SAVE = Path(r"D:\new trained signs")
 CLIPS_PER_WORD = 3
 PARALLEL = 6
+COARSE_STRIDE = 4      # frames between the coarse hand-visibility samples (about 7 per second)
+WINDOW_MARGIN = 6      # frames kept before the first and after the last frame with a visible hand
+WINDOW_RULE = "hands-v2"
+IMPORT_MIN_HANDS_RATIO = 0.5   # signs made at the face or body lose a few hand detections; half the frames is enough here
+
+
+def hands_visible(sequence: np.ndarray) -> np.ndarray:
+    """Per frame: at least one hand with enough tracked points (the recognizer's own rule)."""
+    left = (np.linalg.norm(sequence[:, 99:162].reshape(len(sequence), 21, 3), axis=2) > 1e-5).sum(axis=1)
+    right = (np.linalg.norm(sequence[:, 162:225].reshape(len(sequence), 21, 3), axis=2) > 1e-5).sum(axis=1)
+    return (left >= core.MIN_HAND_POINTS) | (right >= core.MIN_HAND_POINTS)
 
 # Dataset word -> our sign label, in priority order (the fetch stage works through the list from the top).
 WORDS = [
@@ -186,6 +197,47 @@ def plan(args) -> None:
         log(f"not in the dataset: {', '.join(missing)}")
 
 
+def topup(args) -> None:
+    """Add clips to the plan for words that have fewer than CLIPS_PER_WORD usable examples after extraction."""
+    save = Path(args.save)
+    out = Path(args.out)
+    plan_path = save / "_plan.json"
+    planned = json.loads(plan_path.read_text("utf-8"))
+    cache_dir = save / "_index"
+    by_word_user: dict[str, dict[str, list[str]]] = {}
+    for user in SIGNERS:
+        for path in list_signer(user, cache_dir):
+            word = clip_word(path)
+            if not word.startswith("Clips_"):
+                by_word_user.setdefault(word, {}).setdefault(user, []).append(path)
+    taken = {item["path"] for item in planned["clips"]}
+    rng = random.Random(11)
+    added = 0
+    for word, label in WORDS:
+        folder = out / label
+        usable = sum(1 for p in folder.glob("*.json") if not p.name.startswith("_") and json.loads(p.read_text("utf-8")).get("ok")) if folder.is_dir() else 0
+        fetched = len(list((save / label).glob("*.mp4"))) if (save / label).is_dir() else 0
+        if fetched == 0 or usable >= args.target:
+            continue
+        need = args.target - usable
+        users = by_word_user.get(word, {})
+        used_users = {item["user"] for item in planned["clips"] if item["label"] == label}
+        order = sorted(users, key=lambda u: (u in used_users, u))  # new signers first
+        for user in order:
+            if need <= 0:
+                break
+            remaining = [p for p in users[user] if p not in taken]
+            if remaining:
+                path = rng.choice(remaining)
+                taken.add(path)
+                planned["clips"].append({"word": word, "label": label, "user": user, "path": path, "url": RESOLVE + urllib.parse.quote(path), "topup": True})
+                need -= 1
+                added += 1
+        log(f"{label:14s} usable {usable}, fetched {fetched} -> +{args.target - usable - need}")
+    plan_path.write_text(json.dumps(planned, indent=1), "utf-8")
+    log(f"added {added} clips to the plan; run fetch, extract and motions again")
+
+
 # Fetch ---------------------------------------------------------------------------
 
 def target_path(save: Path, item: dict) -> Path:
@@ -267,7 +319,7 @@ def extract(args) -> None:
 
     save = Path(args.save)
     out = Path(args.out)
-    labels = [label for _word, label in WORDS if (save / label).is_dir()]
+    labels = [label for _word, label in WORDS if (save / label).is_dir() and (not args.labels or label in args.labels)]
     jobs = [(label, sorted(p for p in (save / label).glob("*.mp4"))) for label in labels]
     total = sum(len(videos) for _label, videos in jobs)
     log(f"{len(jobs)} signs, {total} videos")
@@ -281,32 +333,37 @@ def extract(args) -> None:
             meta_path.write_text(json.dumps({"label": label, "kind": "isl_variant", "category": SOURCE, "source": SOURCE, "licence": LICENCE}), "utf-8")
         for video in videos:
             record_path = target / (video.stem + ".json")
-            if record_path.exists() and json.loads(record_path.read_text("utf-8")).get("pass") == 2:
+            if record_path.exists() and json.loads(record_path.read_text("utf-8")).get("window_rule") == WINDOW_RULE:
                 skipped += 1
                 continue
             try:
                 frames, aspect = inc.decode_frames(video)
                 count_total = len(frames)
-                indices = inc.even_indices(0, count_total - 1, core.FRAME_COUNT)
-                sequence = inc.extract_sequence(engine, frames, indices)
-                start, end = core.active_span(np.asarray(sequence, dtype=np.float32))
-                window = [indices[start], indices[min(end, len(indices)) - 1]]
-                if (start, end) != (0, len(indices)):
-                    step = max(1, (count_total - 1) // (core.FRAME_COUNT - 1))
-                    first, last = max(0, window[0] - step), min(count_total - 1, window[1] + step)
-                    sequence = inc.extract_sequence(engine, frames, inc.even_indices(first, last, core.FRAME_COUNT))
-                    window = [first, last]
+                # These clips are 4-6 s long and the hands rest below the frame before and after the sign, so a
+                # coarse pass finds the frames in which a hand is visible, and the 16 frames are taken from that span.
+                coarse = list(range(0, count_total, COARSE_STRIDE))
+                coarse_sequence = np.asarray(inc.extract_sequence(engine, frames, coarse), dtype=np.float32)
+                visible = hands_visible(coarse_sequence)
+                if visible.any():
+                    first_seen, last_seen = coarse[int(np.argmax(visible))], coarse[len(visible) - 1 - int(np.argmax(visible[::-1]))]
+                    first, last = max(0, first_seen - WINDOW_MARGIN), min(count_total - 1, last_seen + WINDOW_MARGIN)
+                else:
+                    first, last = 0, count_total - 1
+                if last - first + 1 < core.FRAME_COUNT:  # a very short sign: widen so 16 distinct frames exist
+                    first, last = max(0, first - core.FRAME_COUNT), min(count_total - 1, last + core.FRAME_COUNT)
+                window = [first, last]
+                sequence = inc.extract_sequence(engine, frames, inc.even_indices(first, last, core.FRAME_COUNT))
                 signals = core.signal_diagnostics(np.asarray(sequence, dtype=np.float32))
                 count = max(signals["frames_analyzed"], 1)
                 reasons = []
-                if signals["hands_frames"] / count < core.MIN_HANDS_RATIO:
+                if signals["hands_frames"] / count < IMPORT_MIN_HANDS_RATIO:
                     reasons.append("hands")
                 if signals["body_frames"] / count < core.MIN_BODY_RATIO:
                     reasons.append("body")
                 if signals["motion_score"] < core.MIN_MOTION:
                     reasons.append("motion")
                 record = {"sequence": sequence, "aspect": aspect, "video": str(video.relative_to(save)).replace("\\", "/"),
-                          "frames_total": count_total, "active_window": window, "pass": 2, "signals": signals,
+                          "frames_total": count_total, "active_window": window, "pass": 2, "window_rule": WINDOW_RULE, "signals": signals,
                           "ok": not reasons, "rejected_for": reasons, "source": SOURCE, "licence": LICENCE, "created_at": time.time()}
                 record_path.write_text(json.dumps(record, separators=(",", ":")), "utf-8")
                 done += 1
@@ -333,7 +390,7 @@ def motions(args) -> None:
     index_path = lib.INDEX
     index = json.loads(index_path.read_text("utf-8")) if index_path.exists() else {"version": lib.VERSION, "animations": [], "failed": []}
     known = {entry["file"] for entry in index["animations"]}
-    labels = [label for _word, label in WORDS if (save / label).is_dir()]
+    labels = [label for _word, label in WORDS if (save / label).is_dir() and (not args.labels or label in args.labels)]
     added = skipped = failed = 0
     for label in labels:
         class_id = label.upper()
@@ -390,10 +447,14 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     plan_parser = sub.add_parser("plan")
     plan_parser.add_argument("--clips-per-word", type=int, default=CLIPS_PER_WORD)
+    topup_parser = sub.add_parser("topup")
+    topup_parser.add_argument("--target", type=int, default=CLIPS_PER_WORD)
     fetch_parser = sub.add_parser("fetch")
     fetch_parser.add_argument("--parallel", type=int, default=PARALLEL)
-    sub.add_parser("extract")
+    extract_parser = sub.add_parser("extract")
+    extract_parser.add_argument("--labels", nargs="*", help="only these signs")
     motions_parser = sub.add_parser("motions")
+    motions_parser.add_argument("--labels", nargs="*", help="only these signs")
     motions_parser.add_argument("--project", default=r"C:\Users\admin\Documents\mini_project")
     motions_parser.add_argument("--no-export", action="store_true")
     upload_parser = sub.add_parser("upload")
@@ -403,7 +464,7 @@ def main() -> None:
     upload_parser.add_argument("--clips-per-sign", type=int, default=3)
     upload_parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    {"plan": plan, "fetch": fetch, "extract": extract, "motions": motions, "upload": upload}[args.command](args)
+    {"plan": plan, "topup": topup, "fetch": fetch, "extract": extract, "motions": motions, "upload": upload}[args.command](args)
 
 
 if __name__ == "__main__":

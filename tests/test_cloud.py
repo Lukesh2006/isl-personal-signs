@@ -455,7 +455,7 @@ class CloudApi(unittest.TestCase):
         self.assertNotIn("owner", vocabulary[0])
         # signs that only have an avatar motion are listed too, so they can be signed back
         self.assertTrue(all(s["has_motion"] for s in vocabulary if not s["examples"]))
-        shown = self.client.post("/api/show", json={"text": "thank you hello water"},
+        shown = self.client.post("/api/show", json={"text": "thank you hello xylophone"},
                                  headers={"Authorization": "Bearer tok-b"}).json()["parts"]
         self.assertEqual([p["label"] for p in shown], ["thank_you", "hello", None])
         self.assertEqual([p["motion"] for p in shown], ["thank_you" in self.index.MOTION_LABELS, "hello" in self.index.MOTION_LABELS, False])

@@ -390,13 +390,17 @@ def _person(label: str, kind: str) -> str:
     return "3n"
 
 
+_DOUBLE_FINAL = {"swim", "shop", "stop", "plan", "drop", "chat", "wrap", "grab", "clap", "slip", "trip", "skip", "knit",
+                 "quit", "spit", "spin", "grin", "scan", "step", "swap", "trim", "trap", "slam", "travel"}
+
+
 def _english_ing(verb: str) -> str:
     if verb.endswith("ie"):
         return verb[:-2] + "ying"
     if verb.endswith("e") and not verb.endswith("ee"):
         return verb[:-1] + "ing"
-    if len(verb) <= 4 and re.search(r"[^aeiou][aeiou][^aeiouwxy]$", verb):
-        return verb + verb[-1] + "ing"
+    if (len(verb) <= 3 and re.search(r"[^aeiou][aeiou][^aeiouwxy]$", verb)) or verb in _DOUBLE_FINAL:
+        return verb + verb[-1] + "ing"  # sit -> sitting, swim -> swimming; open -> opening, wait -> waiting
     return verb + "ing"
 
 
